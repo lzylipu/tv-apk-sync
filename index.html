@@ -66,6 +66,8 @@ button.ghost{background:var(--fill);color:var(--ink)}button.warn{background:rgba
 .facts span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.muted{color:var(--muted)}
 pre{white-space:pre-wrap;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:12px;min-height:160px;margin:0}
+label+small,
+p+small{display:block;margin:6px 0 0;font-size:12px;line-height:1.4}
 .toast{position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:40;min-width:220px;max-width:min(560px,calc(100vw - 32px));background:#fff;color:#1d1d1f;border:1px solid rgba(0,0,0,.08);border-radius:14px;padding:12px 16px;display:none;box-shadow:0 16px 40px -12px rgba(0,0,0,.35);font-weight:600}
 .toast.ok{background:#34c759;color:#fff;border-color:#248a3d}
 .toast.bad{background:#ff3b30;color:#fff;border-color:#d70015}
@@ -194,8 +196,9 @@ pre{white-space:pre-wrap;background:var(--field);color:var(--ink);border:1px sol
   </section>
   <section id="notify" class="pane">
     <h2>通知</h2>
-    <p class="hint">三个填一个就行。安装失败或有新包时才发。</p>
+    <p class="hint">通知渠道填一个就行，安装成功或失败时才会发。GitHub Token 可选，填了拉取版本、下载安装包都更稳。</p>
     <p><label>飞书机器人</label><input id="feishu" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."></p>
+    <p><label>GitHub Token</label><input id="githubToken" type="password" placeholder="可选。建议填：填了拉取和下载都更稳；留空也能用"><small class="muted">GitHub 个人访问令牌（只保存在本机配置文件里，不外传）</small></p>
     <p><label>PushPlus</label><input id="pushplus" placeholder="token"></p>
     <p><label>Bark</label><input id="bark" placeholder="https://api.day.app/你的key"></p>
     <p><label>查版本间隔（小时）</label><input id="pull" type="number" min="1" value="24"></p>
@@ -319,7 +322,7 @@ function collect(){
     [...row.querySelectorAll("[data-k]")].forEach(el=>o[el.dataset.k]=el.value);
     return o;
   });
-  cfg.notify={feishu:feishu.value.trim(),pushplus:pushplus.value.trim(),bark:bark.value.trim()};
+  cfg.notify={feishu:feishu.value.trim(),pushplus:pushplus.value.trim(),bark:bark.value.trim(),github_token:githubToken.value.trim()};
   cfg.pull_hours=+pull.value||24;
   cfg.install_minutes=+install.value||10;
 }
@@ -348,8 +351,9 @@ function importConfig(input){
     cfg.devices=data.devices.map(d=>({name:d.name||"",ip:d.ip||"",port:d.port||5555}));
     cfg.apps=data.apps.map(d=>({name:d.name||"",source:d.source||d.repo||""}));
     if(data.notify&&typeof data.notify==="object"){
-      cfg.notify={feishu:data.notify.feishu||"",pushplus:data.notify.pushplus||"",bark:data.notify.bark||""};
+      cfg.notify={feishu:data.notify.feishu||"",pushplus:data.notify.pushplus||"",bark:data.notify.bark||"",github_token:data.notify.github_token||""};
       feishu.value=cfg.notify.feishu;
+      githubToken.value=cfg.notify.github_token||"";
       pushplus.value=cfg.notify.pushplus;
       bark.value=cfg.notify.bark;
     }
@@ -405,7 +409,7 @@ function toast(text, ok){
   el.className="toast "+(good?"ok":"bad");
   el.style.display="block";
   clearTimeout(window.toastTimer);
-  window.toastTimer=setTimeout(()=>el.style.display="none", 4000);
+  window.toastTimer=setTimeout(()=>el.style.display="none", 4500);
 }
 async function save(){
   collect();
@@ -420,6 +424,7 @@ async function loadOnce(){
   cfg.notify=cfg.notify||{};
   cfg.apps=(cfg.apps||[]).map(item=>({name:item.name||"",source:item.source||item.repo||""}));
   feishu.value=cfg.notify.feishu||"";
+  githubToken.value=cfg.notify.github_token||"";
   pushplus.value=cfg.notify.pushplus||"";
   bark.value=cfg.notify.bark||"";
   pull.value=cfg.pull_hours||24;
@@ -446,7 +451,7 @@ async function refreshLive(){
 }
 async function refreshLog(){
   try{document.getElementById("logbox").textContent=(await (await fetch("/api/log")).text())||"还没有日志"}catch(e){}
-  try{const st=await (await fetch("/api/pull-status")).json(); if(st.result) toast(st.result);}catch(e){}
+  // 打开页面/切回页面只刷新日志，不弹上一轮的旧结果（省得每次进来都冒通知横条）
 }
 async function manualRefresh(btn){
   btn.disabled=true; const old=btn.textContent; btn.textContent="检测中…";
@@ -610,16 +615,19 @@ async function pullNow(){
   const btn=document.querySelector("button[onclick='pullNow()']");
   if(btn.disabled) return;
   btn.disabled=true; btn.textContent="已开始拉取…";
+  // 记住点击前的序号：只有序号变大（= 这次点击跑完）才弹结果，旧结果一概不打扰。
+  let base=-1;
+  try{ base=((await (await fetch("/api/pull-status")).json()).seq|0); }catch(e){}
   const first=await (await fetch("/api/pull",{method:"POST"})).text();
   toast(first);
   const timer=setInterval(async()=>{
     let s;
-    try{ s=await (await fetch("/api/pull-status")).json(); }
+    try{ s=await (await fetch("/api/pull-status?seen=1")).json(); }
     catch(e){ return; }
     if(s.running){ btn.textContent="拉取中…"; return; }
     clearInterval(timer);
     btn.textContent="现在拉一次包"; btn.disabled=false;
-    if(s.result) toast(s.result);
+    if((s.seq|0)>base && s.result) toast(s.result);
     refreshLive();
   },1500);
 }

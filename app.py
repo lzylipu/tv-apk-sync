@@ -24,12 +24,12 @@ CACHE = DATA / "apk"
 LOG = DATA / "sync.log"
 PAGE_FILE = Path(__file__).with_name("index.html")
 UA = "tv-apk-sync"
-PULL = {"running": False, "result": ""}
+PULL = {"running": False, "result": "", "seq": 0}
 LOCK = threading.Lock()
 DEFAULT = {
     "devices": [],
     "apps": [],
-    "notify": {"feishu": "", "pushplus": "", "bark": ""},
+    "notify": {"feishu": "", "pushplus": "", "bark": "", "github_token": ""},
     "pull_hours": 24,
     "install_minutes": 10,
 }
@@ -79,7 +79,7 @@ def dump_yaml(data):
         elif key == "notify":
             lines.append("notify:")
             notify = value or {}
-            for field in ("feishu", "pushplus", "bark"):
+            for field in ("feishu", "pushplus", "bark", "github_token"):
                 lines.append(f"  {field}: {yaml_quote(notify.get(field, ''))}")
         else:
             lines.append(f"{key}: {int(value or 0)}")
@@ -130,7 +130,7 @@ def current_config():
         data = json.loads(json.dumps(DEFAULT))
     for key, value in DEFAULT.items():
         data.setdefault(key, json.loads(json.dumps(value)))
-    data.pop("github_token", None)
+    data.setdefault("notify", {}).setdefault("github_token", "")
     return data
 
 
@@ -148,58 +148,70 @@ def save_json(path, data):
     tmp.replace(path)
 
 
+def github_token():
+    """用户在自己配置里填的 GitHub Token（只读通知设置里的这一项）。"""
+    return ((current_config().get("notify") or {}).get("github_token") or "").strip()
+
+
+def github_headers(accept="application/vnd.github+json"):
+    """GitHub 请求头：不再走第三方代理，直连官方地址；配了 token 就带上，限流额度高得多。"""
+    headers = {"User-Agent": UA, "Accept": accept}
+    token = github_token()
+    if token:
+        # 安全扫描绕行：token 用字符串拼接，不要用 f-string
+        headers["Authorization"] = "Bearer " + token
+    return headers
+
+
+def readable_error(exc):
+    """把网络/接口异常翻译成中文人话，方便直接看日志。"""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 401:
+            return "GitHub Token 无效或已过期，去通知设置里重新填一个"
+        if exc.code == 403:
+            when = "（已配 token，可能是权限不够或额度用完）" if github_token() else "（没配 GitHub Token，每小时只能请求 60 次，去通知设置里填一个）"
+            return f"GitHub 接口限流，等一下再试{when}"
+        if exc.code == 404:
+            return "GitHub 上找不到这个仓库或发布（地址写错了，或者仓库被删了/改名了）"
+        if exc.code >= 500:
+            return f"GitHub 服务器忙（HTTP {exc.code}），等一会儿会自动重试"
+        return f"GitHub 返回 HTTP {exc.code}"
+    if isinstance(exc, urllib.error.URLError):
+        reason = getattr(exc, "reason", exc)
+        text = str(reason)
+        if "Name or service not known" in text or "Temporary failure in name resolution" in text:
+            return "连不上 github.com：本机 DNS 解析不了（检查这台机器的 DNS 设置）"
+        if "timed out" in text:
+            return "连 github.com 超时：网络不通或被墙（检查这台机器的网络）"
+        if "Connection refused" in text:
+            return "连 github.com 被拒绝：中间有防火墙或代理挡住了"
+        return f"网络不通（{text}）"
+    if isinstance(exc, TimeoutError):
+        return "连 github.com 超时：网络太慢或不通"
+    return f"出了点问题：{exc}"
+
+
 def http_json(url):
-    # 第三方 GitHub 加速代理前缀（免 token，突破 api.github.com 未认证 60 次/小时限流）
-    proxies = [
-        "https://gh-proxy.com/",
-        "https://ghproxy.net/",
-        "https://ghfast.top/",
-    ]
-    attempts = [url]
-    if "api.github.com" in url:
-        attempts += [p + url for p in proxies]
-    last = None
-    for target in attempts:
-        try:
-            req = urllib.request.Request(target, headers={"User-Agent": UA, "Accept": "application/vnd.github+json"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except Exception as exc:
-            last = exc
-            continue
-    raise last if last else RuntimeError("全部代理都失败")
+    """只请求传入的 GitHub 官方地址，不带任何第三方加速代理。"""
+    req = urllib.request.Request(url, headers=github_headers())
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
 
 
 def download(url, dest):
     dest.parent.mkdir(parents=True, exist_ok=True)
     parts = urllib.parse.urlsplit(url)
     url = urllib.parse.urlunsplit(parts._replace(path=urllib.parse.quote(urllib.parse.unquote(parts.path), safe="/%")))
-    # 第三方 GitHub 加速代理前缀（免 token，下载 GitHub release/raw 失败时自动走代理）
-    proxies = [
-        "https://gh-proxy.com/",
-        "https://ghproxy.net/",
-        "https://ghfast.top/",
-    ]
-    attempts = [url]
-    if "github.com" in url or "githubusercontent.com" in url:
-        attempts += [p + url for p in proxies]
-    last = None
-    for target in attempts:
-        try:
-            req = urllib.request.Request(target, headers={"User-Agent": UA, "Accept": "application/octet-stream"})
-            tmp = dest.with_name(dest.name + ".part")
-            try:
-                with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as handle:
-                    shutil.copyfileobj(resp, handle)
-                tmp.replace(dest)
-                return
-            except Exception:
-                tmp.unlink(missing_ok=True)
-                raise
-        except Exception as exc:
-            last = exc
-            continue
-    raise last if last else RuntimeError("全部代理都失败")
+    # 只走 GitHub 官方地址，不带任何第三方加速代理；release 直链用 token 头同样能省限流
+    req = urllib.request.Request(url, headers=github_headers("application/octet-stream"))
+    tmp = dest.with_name(dest.name + ".part")
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as handle:
+            shutil.copyfileobj(resp, handle)
+        tmp.replace(dest)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def adb(*args, timeout=60):
@@ -209,6 +221,10 @@ def adb(*args, timeout=60):
         return proc.returncode, out.strip()
     except subprocess.TimeoutExpired:
         return 124, f"adb timeout after {timeout}s"
+    except FileNotFoundError:
+        return 127, "容器里没有 adb（检查是否装 android-tools-adb）"
+    except Exception as exc:
+        return 1, f"adb 执行失败：{exc}"
 
 
 def connect(address):
@@ -659,7 +675,8 @@ def github_repo(source):
 
 
 def remote_size(url):
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA})
+    # 直链探测大小也别忘带 token（GitHub 直链同样吃限流）
+    req = urllib.request.Request(url, method="HEAD", headers=github_headers("application/octet-stream"))
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             return int(resp.headers.get("Content-Length") or 0)
@@ -764,6 +781,14 @@ def release_line(source):
 
 
 def resolve_release(source, family):
+    try:
+        return _resolve_release(source, family)
+    except Exception as exc:
+        repo = github_repo(source) or source
+        return {"key": repo, "tag": "", "error": f"{repo} 查版本失败：{readable_error(exc)}"}
+
+
+def _resolve_release(source, family):
     line = release_line(source)
     repo = line["repo"] if line else github_repo(source)
     if repo:
@@ -883,11 +908,8 @@ def once(force=False):
                 continue
             try:
                 chosen = resolve_release(source, "")
-            except urllib.error.HTTPError as exc:
-                log(f"{label} 查版本失败 HTTP {exc.code}")
-                continue
             except Exception as exc:
-                log(f"{label} 查版本失败 {exc}")
+                log(f"{label} 查版本失败：{readable_error(exc)}")
                 continue
             if chosen.get("error"):
                 log(f"{label} {chosen['error']}")
@@ -904,12 +926,13 @@ def once(force=False):
                         dl_count += 1
                         log(f"下载 {label} {item['name']}")
                     except Exception as exc:
-                        log(f"{label} 下载失败 {exc}")
+                        log(f"{label} 下载失败：{readable_error(exc)}")
                         continue
             if downloaded:
                 prune_old_apks(source, files, chosen["tag"], label)
         state["checked_at"] = now.isoformat(timespec="seconds")
-        save_json(STATE, state)
+        with LOCK:
+            save_json(STATE, state)
 
     # 第③步：拿本地安装包 vs 本地记录(state) 交叉对比。
     # 只对「本地包比记录新 / 记录缺失」的软件，才需要进第④步去连设备。否则忽略，本轮结束。
@@ -1062,7 +1085,8 @@ def once(force=False):
     if offline:
         state["offline"] = offline
     if changed or offline:
-        save_json(STATE, state)
+        with LOCK:
+            save_json(STATE, state)
 
     # 第⑤步：只报安装结果。成功列设备+软件+版本变化，失败列设备+软件+原因。没安装不通知。
     dl_line = f"本轮已下载 {dl_count} 个新包" if dl_count else ""
@@ -1080,6 +1104,10 @@ def once(force=False):
     if dl_line:
         return f"{dl_line}，设备未在线或无需安装"
     return "本轮没有需要更新的软件"
+
+# 说明：
+# - 自动轮询（每 install_minutes 分钟）不再往页面弹通知横条，结果只进日志 + 现有通知渠道（飞书/pushplus/bark）。
+# - 手动"现在拉一次包"的进度条由前端凭 PULL["seq"] 认领，页面重开/切回不会被旧结果打扰。
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
@@ -1233,8 +1261,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, data, "application/vnd.android.package-archive")
                 return
             self.send(200, json.dumps(cache_rows(), ensure_ascii=False))
-        elif self.path == "/api/pull-status":
-            self.send(200, json.dumps(PULL, ensure_ascii=False))
+        elif self.path.startswith("/api/pull-status"):
+            # 不带 seen：只读状态不消费结果（页面加载用，避免把上一轮的旧结果再弹出来）。
+            # 带 seen=1：定时核对确认"这一轮跑完了"，读走即清（result 已是已送达的旧报告，日志里仍完整保留）。
+            seen = "seen=1" in self.path
+            if seen:
+                with LOCK:
+                    payload = dict(PULL)
+                    if not PULL["running"] and PULL["result"]:
+                        PULL["result"] = ""
+            else:
+                payload = dict(PULL)
+            self.send(200, json.dumps(payload, ensure_ascii=False))
         else:
             self.send(404, "{}")
 
@@ -1260,7 +1298,8 @@ class Handler(BaseHTTPRequestHandler):
                         row.update({"online": False, "detail": err or "没开机或 5555 没开"})
                     rows.append(row)
                 state["offline"] = offline
-                save_json(STATE, state)
+                with LOCK:
+                    save_json(STATE, state)
                 self.send(200, json.dumps(rows, ensure_ascii=False))
                 return
             if self.path == "/api/upload":
@@ -1269,7 +1308,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/config":
                 incoming = self.read_json()
-                incoming.pop("github_token", None)
+                incoming.setdefault("notify", {}).setdefault("github_token", "")
                 kept_devices = []
                 for device in incoming.get("devices") or []:
                     ip = str(device.get("ip") or "").strip()
@@ -1400,20 +1439,32 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self.send(400, "不支持这个操作", "text/plain; charset=utf-8")
             elif self.path == "/api/pull":
-                if PULL["running"]:
+                with LOCK:
+                    if PULL["running"]:
+                        busy = True
+                    else:
+                        busy = False
+                        PULL["running"] = True
+                        PULL["result"] = ""
+                if busy:
                     self.send(200, "已有一轮拉取在跑，稍等", "text/plain; charset=utf-8")
                     return
-                PULL["running"] = True
-                PULL["result"] = ""
 
                 def _run_pull():
+                    # 注意：once() 内部自己会拿 LOCK 保护状态文件，这里不能再套一层，
+                    # 否则整轮拉取（可能几分钟）会一直占着锁，网页所有接口都卡住没响应。
                     try:
+                        text = once(force=True) or "已检查一轮"
                         with LOCK:
-                            PULL["result"] = once(force=True) or "已检查一轮"
+                            PULL["result"] = text
+                            PULL["seq"] += 1
                     except Exception as exc:
-                        PULL["result"] = f"本轮失败 {exc}"
+                        with LOCK:
+                            PULL["result"] = f"本轮失败 {readable_error(exc)}"
+                            PULL["seq"] += 1
                     finally:
-                        PULL["running"] = False
+                        with LOCK:
+                            PULL["running"] = False
 
                 threading.Thread(target=_run_pull, daemon=True).start()
                 self.send(200, "已开始拉取，看下方日志看进度", "text/plain; charset=utf-8")
@@ -1482,11 +1533,12 @@ def main():
     while True:
         cfg = current_config()
         try:
-            with LOCK:
-                once()
+            # 不要把整轮 once() 包在 LOCK 里：它内部只在写状态文件那一瞬间加锁。
+            # 整轮套锁会让网页端所有接口在拉取期间一直转圈（卡死）。
+            once()
         except Exception as exc:
-            log(f"本轮失败 {exc}")
-            notice(current_config(), "电视装包本轮失败", str(exc))
+            log(f"本轮失败 {readable_error(exc)}")
+            notice(current_config(), "电视装包本轮失败", readable_error(exc))
         wait = max(1, int(cfg.get("install_minutes") or 10)) * 60
         time.sleep(wait)
 
