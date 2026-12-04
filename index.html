@@ -29,9 +29,12 @@ main{padding:12px 16px 16px 4px}
 .topbar{display:flex;justify-content:flex-end;margin:0 0 10px}
 .theme{width:36px;height:36px;border-radius:50%;padding:0;display:grid;place-items:center}
 .theme svg{width:18px;height:18px;fill:currentColor}
-.theme .sun{display:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-:root[data-theme="dark"] .theme .moon{display:none}
-:root[data-theme="dark"] .theme .sun{display:block}
+.theme .sun{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+/* 图标显示的是"当前主题"，不是"点一下会变成什么"：
+   亮色出太阳（现在就是亮的），暗色出月亮（现在就是暗的）。 */
+.theme .moon{display:none;fill:currentColor}
+:root[data-theme="dark"] .theme .sun{display:none}
+:root[data-theme="dark"] .theme .moon{display:block}
 .theme .sun circle{fill:currentColor;stroke:none}
 .pane{display:none;background:var(--glass);border:1px solid var(--line);border-radius:22px;padding:18px;backdrop-filter:blur(28px) saturate(160%);box-shadow:0 24px 64px -16px rgba(0,0,0,.22)}
 .pane.on{display:block}
@@ -41,6 +44,18 @@ main{padding:12px 16px 16px 4px}
 
 h2{margin:0 0 6px;font-size:18px}.hint{color:var(--muted);margin:0 0 16px}
 .row{display:grid;grid-template-columns:1fr 1.3fr .5fr auto;gap:8px;align-items:end;margin:0 0 8px}
+/* 设备行：第一列是接入方式，ADB 行「名称/IP/端口/删除」，无线调试行多出「配对码/配对并连接」。
+   列宽一律用 fr 比例，不固定 px（方式:名称:IP:端口 = 1:2:3:1），按钮用 auto 吃自然宽度。 */
+.dev-row{grid-template-columns:1fr 2fr 3fr 1fr auto}
+.dev-row[data-mode="pair"]{grid-template-columns:1fr 2fr 3fr 1fr 1fr auto auto}
+.dev-row>p,.dev-row>div{min-width:0;margin:0}
+.dev-row input,.dev-row select{width:100%;min-width:0}
+.dev-row .pairbtn{align-self:end;white-space:nowrap}
+/* 窗口太窄时硬塞一行会把名称/IP 压到几十像素：落成两列，IP 独占一行。 */
+@media(max-width:900px){
+  .dev-row,.dev-row[data-mode="pair"]{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+  .dev-row .ipcell{grid-column:1/-1}
+}
 .app-row{grid-template-columns:1fr 3fr auto}
 label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
 input,select{width:100%;border:1px solid var(--line);border-radius:12px;padding:9px 10px;font:inherit;background:var(--field);color:var(--ink)}
@@ -121,7 +136,10 @@ p+small{display:block;margin:6px 0 0;font-size:12px;line-height:1.4}
 @media(max-width:760px){#pkgbar,#procbar,#shellbar,#cachebar{grid-template-columns:1fr 1fr}.shell{grid-template-columns:1fr}aside{margin:8px}.row{grid-template-columns:1fr 1fr;align-items:start}
   .row button{align-self:end}
 .row button{width:100%}
-.app-row,.procrow{grid-template-columns:1fr}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.app-row,.procrow{grid-template-columns:1fr}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  /* 设备行在窄屏落成两列：方式+名称一行、IP 独占一行、端口/配对码一行、按钮各占一格 */
+  .dev-row,.dev-row[data-mode="pair"]{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+  .dev-row .ipcell{grid-column:1/-1}}
 @media(max-width:760px){
   /* 整页自适应：不再撑满 100vh，避免底部多余空白 */
   .shell{min-height:0}
@@ -165,11 +183,9 @@ p+small{display:block;margin:6px 0 0;font-size:12px;line-height:1.4}
 }
 
 /* ── ybouane/liquidglass visual system ─────────────────────────────── */
-/* 背景：assets/liquidglass-savanna-16x9.jpg（必应经典草原壁纸，
-   雌猎豹与幼崽，桑布鲁，肯尼亚；原图竖版 1080×4360，
-   已从中间裁成 16:9 横版，铺满时不再被压成一条）。
-   背景图以 <img> 放在 root 内：库按 root 内的背景做折射采样，
-   用 CSS 渐变库采样不到，玻璃会变成一块透明灰。 */
+/* 背景：assets/macos-sequoia-16x9.jpg（macOS 15 Sequoia 官方默认壁纸，
+   6016×3384 横版裁切）。背景图以 <img> 放在 root 内：库按 root 内的背景
+   做折射采样，用 CSS 渐变库采样不到，玻璃会变成一块透明灰。 */
 /* 明暗切换：官方演示页的思路是"换背景 + 换玻璃色调"，而不是换文字色
    （玻璃面上文字两套都得是高对比白）。所以暗色主题下我们：
    - 背景图整体压暗 + 加重冷色罩（.stage-bg 的 filter）
@@ -215,7 +231,7 @@ nav{position:relative;gap:4px;padding:9px!important;border-radius:22px;backgroun
    文字块固定 4em 宽——最长标签是「已装应用」4 个汉字，
    2 字、3 字、4 字的标签因此左右同宽地铺满同一格，
    短标签不会缩成一小块，长标签也不会挤出格子。 */
-nav button{position:relative;z-index:2;border:0!important;background:transparent!important;border-radius:17px;padding:12px 6px!important;color:rgba(255,255,255,.76);font-weight:560;box-shadow:none!important;transition:color .2s ease,background .2s ease,backdrop-filter .2s ease;display:flex!important;flex-direction:row;align-items:center;justify-content:center;gap:10px;text-align:center}
+nav button{position:relative;z-index:2;border:0!important;background:transparent!important;border-radius:22px!important;padding:12px 6px!important;color:rgba(255,255,255,.76);font-weight:560;box-shadow:none!important;transition:color .2s ease,background .2s ease,backdrop-filter .2s ease;display:flex!important;flex-direction:row;align-items:center;justify-content:center;gap:10px;text-align:center}
 nav button>svg{width:19px;height:19px;flex:none;opacity:.9;filter:drop-shadow(0 1px 4px rgba(0,0,0,.4))}
 nav button>span{display:block;width:4em;text-align:center;letter-spacing:0}
 /* 选中态不再用 CSS 色块冒充玻璃：真正的折射由 #navGlass（WebGL 液态玻璃透镜）画，
@@ -223,7 +239,9 @@ nav button>span{display:block;width:4em;text-align:center;letter-spacing:0}
    内嵌在大框里不会显得各画各的。 */
 nav button.on{background:transparent!important;color:#fff!important;box-shadow:none!important;backdrop-filter:none!important}
 nav button.on svg{opacity:1;filter:drop-shadow(0 1px 4px rgba(0,0,0,.3))}
-nav button:hover{background:rgba(255,255,255,.10)!important;color:#fff}
+/* hover 底色跟选中透镜同一个圆角（22px），不然鼠标移上去是个小圆角矩形、
+   点选后变成大圆角椭圆，两种形状跳来跳去不统一。 */
+nav button:hover{background:rgba(255,255,255,.10)!important;color:#fff;border-radius:22px!important}
 /* 指示器透镜必须压在按钮背景之上、文字之下，否则会被 hover 底色盖住 */
 #navGlass{z-index:1}
 nav button{position:relative;z-index:2}
@@ -256,20 +274,35 @@ pre{background:rgba(5,8,14,.42)!important;border-color:rgba(255,255,255,.13)!imp
   aside .brandbox>div{min-width:0!important;overflow:hidden}
   aside .brandbox .mark{width:34px!important;height:34px!important;flex:none!important}
   nav{height:52px!important;gap:2px;border-radius:20px!important;padding:5px!important;overflow-x:auto!important}
-  nav button{height:42px;padding:5px 4px!important;border-radius:14px!important}
+  /* 触屏没有悬停：点下去那一瞬间就必须是成型状态，不能先闪一个直角矩形再长成圆角。
+     三处一起收口：
+     1) 所有 transition/animation 归零；
+     2) 干掉 Android 默认的 -webkit-tap-highlight 蓝色方块——它不跟随 border-radius，
+        用户看到的那块"直角阴影"就是它；
+     3) :active 不再画底色，避免点下瞬间多出一个方块。 */
+  html,body{-webkit-tap-highlight-color:transparent!important;-webkit-touch-callout:none}
+  nav button{height:42px;padding:5px 4px!important;border-radius:22px!important;
+    transition:none!important;animation:none!important;transform:none!important;
+    -webkit-tap-highlight-color:transparent!important;touch-action:manipulation;outline:none!important}
+  /* 选中态和桌面端同一套材质：不再用 backdrop-filter 冒充玻璃，
+     真正的折射交给 #navGlass（WebGL 液态玻璃透镜），按钮只负责文字提亮。
+     移动端另外加了一条 #navBarGlass 给整条导航做底板，透镜浮在它上面。 */
+  nav button.on{background:transparent!important;color:#fff!important;border-radius:22px!important;
+    backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+    box-shadow:none!important;transition:none!important;animation:none!important}
+  nav button.on span{font-weight:640}
+  nav button:active,nav button.on:active{background:transparent!important;transition:none!important}
   .pane{min-height:calc(100vh - 118px)!important;border-radius:22px!important;padding:18px!important}
-  /* 移动端导航是横向排列且可横向滚动，纵向透镜式指示器不适用：
-     隐藏 WebGL 透镜层，改回纯 CSS 高亮，保证选中项仍然看得见。 */
-  .glass-layer{display:none!important}
-  nav button.on{background:rgba(255,255,255,.20)!important;color:#fff!important;border-radius:14px!important}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
 </style>
 <div id="glassRoot" class="liquid-stage">
-  <img class="stage-bg" src="/assets/liquidglass-savanna-16x9.jpg" alt="" crossorigin="anonymous">
-  <div id="sidebarGlass" class="glass-layer" data-config='{"floating":false,"cornerRadius":40,"blurAmount":0.30,"brightness":-0.14,"edgeHighlight":0.08,"shadowOpacity":0.22}'></div>
-  <div id="contentGlass" class="glass-layer" data-config='{"floating":false,"cornerRadius":40,"blurAmount":0.24,"brightness":-0.10,"edgeHighlight":0.06,"shadowOpacity":0.18}'></div>
+  <img class="stage-bg" src="/assets/macos-sequoia-16x9.jpg" alt="" crossorigin="anonymous">
+  <div id="sidebarGlass" class="glass-layer" data-config='{"floating":false,"cornerRadius":40,"blurAmount":0.30,"brightness":-0.06,"edgeHighlight":0.08,"shadowOpacity":0.22}'></div>
+  <div id="contentGlass" class="glass-layer" data-config='{"floating":false,"cornerRadius":40,"blurAmount":0.24,"brightness":0.02,"edgeHighlight":0.06,"shadowOpacity":0.18}'></div>
+  <!-- 移动端整条导航的液态玻璃底板（桌面端不用它，尺寸清零） -->
+  <div id="navBarGlass" class="glass-layer" data-config='{"floating":false,"cornerRadius":20,"blurAmount":0.26,"brightness":-0.02,"edgeHighlight":0.08,"shadowOpacity":0.24}'></div>
   <div id="navGlass" class="glass-layer" data-config='{"cornerRadius":22,"zRadius":16,"blurAmount":0,"chromAberration":0.20,"refraction":1.2,"edgeHighlight":0.20,"shadowOpacity":0.25,"tintStrength":0.35,"brightness":0.08}'></div>
   <div id="buttonGlass" class="glass-layer" data-config='{"button":true,"cornerRadius":20}'></div>
 </div>
@@ -293,7 +326,7 @@ pre{background:rgba(5,8,14,.42)!important;border-color:rgba(255,255,255,.13)!imp
 <main>
   <section id="devices" class="pane on">
     <h2>设备</h2>
-    <p class="hint">填电视或投影仪的局域网 IP。端口默认 5555。这里的内容不会被自动刷新清掉。</p>
+    <p class="hint">填电视或投影仪的局域网 IP，端口默认 5555。Google TV、新款索尼这类设备要先选「无线调试」：电视上 设置 → 开发者选项 → 无线调试 → 使用配对码配对设备，把电视上显示的配对端口和 6 位配对码填进来，点「配对并连接」。老盒子只要开了 USB 调试，直接用 ADB 就行。</p>
     <div id="deviceList"></div>
     <button class="ghost" onclick="addDevice()">添加设备</button>
     <div class="actions"><button class="primary" onclick="save()">保存</button></div>
@@ -400,22 +433,49 @@ function applyTheme(theme){
   const cfgFor = (base, darkPatch) => JSON.stringify(Object.assign({}, base, dark ? darkPatch : {}));
   const sidebar = document.getElementById("sidebarGlass");
   const content = document.getElementById("contentGlass");
+  const mobileBar = document.getElementById("navBarGlass");
+  // 注意：assets/liquidglass.js 现在会把 .stage-bg 的 CSS filter 一起画进采样纹理（见
+  // _drawMediaFitted 的补丁），也就是说玻璃吃的就是"已经压暗的那张壁纸"。所以暗色下
+  // 这三层不需要再把 brightness 压得更低——压了就是黑上加黑、变成实心卡片。
+  // 这组数值是按"采样已压暗"重新标定的：浅色 −0.06 / 暗色 +1.0，两块大框在暗色下
+  // 的实测亮度与旧版（采样未压暗时 −0.26）基本一致。
   if (sidebar) sidebar.dataset.config = cfgFor(
-    {floating:false,cornerRadius:40,blurAmount:0.30,brightness:-0.14,edgeHighlight:0.08,shadowOpacity:0.22},
-    {brightness:-0.26,blurAmount:0.34,edgeHighlight:0.05,shadowOpacity:0.34}
+    {floating:false,cornerRadius:40,blurAmount:0.30,brightness:-0.06,edgeHighlight:0.08,shadowOpacity:0.22},
+    {brightness:1.0,blurAmount:0.32,edgeHighlight:0.08,shadowOpacity:0.28}
   );
   if (content) content.dataset.config = cfgFor(
-    {floating:false,cornerRadius:40,blurAmount:0.24,brightness:-0.10,edgeHighlight:0.06,shadowOpacity:0.18},
-    {brightness:-0.20,blurAmount:0.28,edgeHighlight:0.04,shadowOpacity:0.28}
+    {floating:false,cornerRadius:40,blurAmount:0.24,brightness:0.02,edgeHighlight:0.06,shadowOpacity:0.18},
+    {brightness:1.0,blurAmount:0.26,edgeHighlight:0.06,shadowOpacity:0.22}
+  );
+  // 移动端导航底板跟随同一套明暗：暗色更厚更沉，跟桌面大框同步。
+  if (mobileBar) mobileBar.dataset.config = cfgFor(
+    {floating:false,cornerRadius:20,blurAmount:0.26,brightness:-0.02,edgeHighlight:0.08,shadowOpacity:0.24},
+    {brightness:-0.10,blurAmount:0.30,edgeHighlight:0.06,shadowOpacity:0.30}
   );
   if (window.__liquidGlass) {
     // 让库重新读 data-config 并重画。
     // _getConfig() 用 dataset.config 作为缓存键，改字符串即可自动失效；
     // 这里再显式清掉缓存键，双保险，然后 markChanged 触发重绘。
-    [sidebar, content].forEach(el => {
+    [sidebar, content, mobileBar].forEach(el => {
       if (el) el.configCacheKey = null;
     });
     window.__liquidGlass.markChanged?.();
+  }
+  // 明暗是 .stage-bg 上 filter 的 .45s 过渡，而玻璃层的采样是"调用那一刻的一次快照"：
+  // 上面这次重绘正好发生在过渡刚起步的一帧，采到的是还没压暗的亮背景；之后没有新的
+  // 失效信号，这块 canvas 就永远停在那一帧上——表现就是切到暗色后，移动端那条导航
+  // 底板（y≈72~124，正压在壁纸最亮的一段上）依然是亮的，跟周围暗下去的背景对不上。
+  // 所以等过渡真正结束再补一次重绘；filter 没变化时不会有 transitionend，用定时器兜底。
+  const stageBg = document.querySelector(".stage-bg");
+  if (stageBg && window.__liquidGlass) {
+    let done = false;
+    const resync = () => {
+      if (done) return;
+      done = true;
+      window.__liquidGlass.markChanged?.();
+    };
+    stageBg.addEventListener("transitionend", resync, { once: true });
+    setTimeout(resync, 560);
   }
 }
 function toggleTheme(){applyTheme(document.documentElement.dataset.theme==="dark"?"light":"dark")}
@@ -438,9 +498,32 @@ function restorePane(){
   const btn=document.querySelector(`nav button[data-pane="${id}"]`);
   if(btn) show(id,btn);
 }
-function field(obj,key){return `<input data-k="${key}" value="${esc(obj[key]??"")}">`}
+function field(obj,key,ph){return `<input data-k="${key}" value="${esc(obj[key]??"")}"${ph?` placeholder="${attr(ph)}"`:""}>`}
+// 一行 = 一台设备。第一列选接入方式：
+//   ADB      → 名称 / IP / 端口 / 删除
+//   无线调试 → 名称 / IP / 配对端口 / 配对码 / 配对并连接 / 删除
+// 配对端口和配对码是电视上现显示的临时值，不进配置：配对成功后后端连的是 ip:5555，
+// 所以 collect() 对 pair 行固定存 5555，配对成功后再把这一行转回 ADB。
+function deviceRow(d,i){
+  const mode=d.mode==="pair"?"pair":"adb";
+  const pair=mode==="pair";
+  const sel=`<select data-k="mode" onchange="setMode(${i},this.value)">`
+    +`<option value="adb"${pair?"":" selected"}>ADB</option>`
+    +`<option value="pair"${pair?" selected":""}>无线调试</option></select>`;
+  return `<div class="row dev-row" data-mode="${mode}">`
+    +`<p><label>方式</label>${sel}</p>`
+    +`<p><label>名称</label>${field(d,"name")}</p>`
+    +`<p class="ipcell"><label>IP</label>${field(d,"ip","192.168.1.20")}</p>`
+    +(pair
+      ?`<p><label>配对端口</label><input class="pairport" inputmode="numeric" placeholder="电视显示的数字"></p>`
+       +`<p><label>配对码</label><input class="paircode" inputmode="numeric" placeholder="6 位数字"></p>`
+       +`<button class="ghost pairbtn" onclick="pairRow(this,${i})">配对并连接</button>`
+      :`<p><label>端口</label>${field(d,"port")}</p>`)
+    +`<button class="bad" onclick="removeDevice(${i})">删除</button>`
+    +`</div>`;
+}
 function paintForms(){
-  deviceList.innerHTML=cfg.devices.map((d,i)=>`<div class="row"><div><label>名称</label>${field(d,"name")}</div><div><label>IP</label>${field(d,"ip")}</div><div><label>端口</label>${field(d,"port")}</div><button class="bad" onclick="removeDevice(${i})">删除</button></div>`).join("")||'<p class="muted">还没有设备</p>';
+  deviceList.innerHTML=cfg.devices.map(deviceRow).join("")||'<p class="muted">还没有设备</p>';
   appList.innerHTML=cfg.apps.map((d,i)=>`<div class="row app-row"><div><label>名称，可空</label>${field(d,"name")}</div><div><label>GitHub 或 APK 直链</label>${field(d,"source")}</div><button class="bad" onclick="removeApp(${i})">删除</button></div>`).join("")||'<p class="muted">还没有软件</p>';
   document.querySelectorAll("[data-k]").forEach(el=>el.oninput=collect);
 }
@@ -449,6 +532,8 @@ function collect(){
   cfg.devices=rows.map(row=>{
     const o={};
     [...row.querySelectorAll("[data-k]")].forEach(el=>o[el.dataset.k]=el.value);
+    // pair 行的「配对端口」是电视现显示的临时端口，不能存成设备端口
+    if(o.mode==="pair") o.port=5555;
     return o;
   });
   const arows=[...document.querySelectorAll("#appList .row")];
@@ -461,7 +546,8 @@ function collect(){
   cfg.pull_hours=+pull.value||24;
   cfg.install_minutes=+install.value||10;
 }
-function addDevice(){collect();cfg.devices.push({name:"电视",ip:"",port:5555});paintForms()}
+function addDevice(){collect();cfg.devices.push({name:"电视",ip:"",port:5555,mode:"adb"});paintForms()}
+function setMode(i,mode){collect();cfg.devices[i].mode=mode==="pair"?"pair":"adb";cfg.devices[i].port=5555;paintForms()}
 function addApp(){collect();cfg.apps.push({name:"",source:""});paintForms()}
 function removeDevice(i){collect();cfg.devices.splice(i,1);paintForms()}
 function removeApp(i){collect();cfg.apps.splice(i,1);paintForms()}
@@ -611,7 +697,7 @@ function uptimeText(sec){
   return (d?d+" 天 ":"")+(h?h+" 小时 ":"")+m+" 分钟";
 }
 function deviceCard(d){
-  if(!d.online) return `<div class="card"><b>${esc(d.name||d.ip)}</b><br><span class="bad">不在线</span> <span class="muted">${esc(d.detail||"")}</span></div>`;
+  if(!d.online) return `<div class="card"><b>${esc(d.name||d.ip)}</b><br><span class="bad">不在线</span> <span class="muted">${esc(d.detail||"")}</span><div class="actions" style="margin-top:10px"><button class="ghost" onclick="repairDevice(this,'${attr(d.address)}')">重连</button></div></div>`;
   const mem=d.mem_total? `${gb(d.mem_used)} / ${gb(d.mem_total)}` : "";
   const disk=d.disk_total? `${gb(d.disk_used)} / ${gb(d.disk_total)}` : "";
   const rows=[
@@ -622,7 +708,42 @@ function deviceCard(d){
     ["存储", disk],
     ["已开机", d.uptime? uptimeText(d.uptime): ""]
   ];
-  return `<div class="card"><b>${esc(d.name||d.ip)}</b> <span class="ok">在线</span><div class="facts">${rows.map(item=>`<div><b>${esc(item[0])}</b><span>${esc(item[1]||"—")}</span></div>`).join("")}</div></div>`;
+  return `<div class="card"><b>${esc(d.name||d.ip)}</b> <span class="ok">在线</span><div class="facts">${rows.map(item=>`<div><b>${esc(item[0])}</b><span>${esc(item[1]||"—")}</span></div>`).join("")}</div><div class="actions" style="margin-top:10px"><button class="ghost" onclick="shootDevice(this,'${attr(d.address)}')">截屏</button><button class="ghost" onclick="repairDevice(this,'${attr(d.address)}')">重连</button></div></div>`;
+}
+async function pairRow(btn,i){
+  const row=btn.closest(".dev-row");
+  const ip=(row.querySelector('[data-k="ip"]')||{}).value?.trim()||"";
+  const port=(row.querySelector(".pairport")||{}).value?.trim()||"";
+  const code=(row.querySelector(".paircode")||{}).value?.trim()||"";
+  if(!ip||!port||!code){toast("IP、配对端口、6 位配对码都要填");return}
+  const old=btn.textContent; btn.disabled=true; btn.textContent="配对中…";
+  try{
+    const res=await fetch("/api/pair",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip,port,code})});
+    const text=await res.text();
+    toast(text, res.ok);
+    // 配对成功这台电视就变成普通 ADB 设备（后端连的是 ip:5555），这一行转回去
+    if(res.ok){ collect(); cfg.devices[i].mode="adb"; cfg.devices[i].port=5555; paintForms(); }
+  }catch(e){ toast("配对失败："+e,false); }
+  btn.disabled=false; btn.textContent=old;
+}
+async function repairDevice(btn,address){
+  const old=btn.textContent; btn.disabled=true; btn.textContent="重连中…";
+  try{
+    const res=await fetch("/api/repair",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address})});
+    toast(await res.text(), res.ok);
+    if(res.ok) refreshLive();
+  }catch(e){ toast("重连失败："+e,false); }
+  btn.disabled=false; btn.textContent=old;
+}
+async function shootDevice(btn,address){
+  const old=btn.textContent; btn.disabled=true; btn.textContent="截屏中…";
+  try{
+    const res=await fetch("/api/screenshot",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address})});
+    const data=await res.json().catch(()=>null);
+    if(!data||!data.ok){ toast("截屏失败："+((data&&data.error)||"没返回"),false); }
+    else { toast("已截图，正在打开",true); window.open(data.url,"_blank"); }
+  }catch(e){ toast("截屏失败："+e,false); }
+  btn.disabled=false; btn.textContent=old;
 }
 function currentAddress(){return document.getElementById("appDevice").value || document.getElementById("shellDevice").value}
 let packageRows=[];
@@ -836,8 +957,32 @@ const root=document.getElementById("glassRoot");
 const sidebar=document.getElementById("sidebarGlass");
 const content=document.getElementById("contentGlass");
 const indicator=document.getElementById("navGlass");
+const navBar=document.getElementById("navBarGlass");
 const button=document.getElementById("buttonGlass");
-const layerEls=[sidebar,content,indicator,button];
+const layerEls=[sidebar,content,navBar,indicator,button];
+// 触屏布局（≤760px）下导航是横向一条，大框和主按钮透镜都不适用，改由 navBar 给整条导航做底板。
+const touchLayout=()=>window.matchMedia("(max-width:760px)").matches;
+// 选中透镜的材质参数：桌面端沿用官方 indicator 原值；
+// 触屏上那颗只有 39×42，官方参数（tint 0.35）在这个尺寸下看起来就是"一颗蓝色圆点"，
+// 所以单独把 tint 压到 0.14、边缘高光抬到 0.42、折射加到 1.55——同样的 WebGL 材质，
+// 只是让小尺寸也能看出玻璃的边和高光，跟桌面端属于同一套透镜，不是另一套 CSS。
+const NAV_CFG_DESKTOP={cornerRadius:22,zRadius:16,blurAmount:0,chromAberration:0.20,refraction:1.2,edgeHighlight:0.20,shadowOpacity:0.25,tintStrength:0.35,brightness:0.08};
+const NAV_CFG_TOUCH={cornerRadius:22,zRadius:14,blurAmount:0,chromAberration:0.34,refraction:1.55,edgeHighlight:0.42,shadowOpacity:0.24,tintStrength:0.14,brightness:0.14};
+let navCfgMode=null;
+function ensureIndicatorConfig(touch){
+  const mode=touch?"touch":"desktop";
+  if(mode===navCfgMode) return;
+  navCfgMode=mode;
+  indicator.dataset.config=JSON.stringify(touch?NAV_CFG_TOUCH:NAV_CFG_DESKTOP);
+  indicator.configCacheKey=null;
+  window.__liquidGlass?.markChanged?.();
+}
+function clearLayer(el){
+  if(!el)return;
+  el.style.width="0px";el.style.height="0px";
+  el.style.left="0px";el.style.top="0px";
+  el.style.transform="";el.style.clipPath="inset(0px)";
+}
 function place(el,r,useTransform){
   if(!r)return;
   // 三个大框必须用 left/top：库按元素实际矩形（含 transform）采样背景，
@@ -863,6 +1008,23 @@ function syncGlass(animate=false){
   const pane=activePane();
   const active=document.querySelector("nav button.on");
   const primary=activeButton();
+  const touch=touchLayout();
+  ensureIndicatorConfig(touch);
+  if(touch){
+    // 触屏：品牌区/内容区/主按钮都不用大框透镜（内容会跟着页面滚动，固定画布套不上），
+    // 只保留「导航底板 + 选中项透镜」两层，材质参数与桌面端完全一致。
+    clearLayer(sidebar);clearLayer(content);clearLayer(button);
+    const navEl=document.querySelector("nav");
+    if(navEl){ const nr=rectOf(navEl); if(nr.width>1&&nr.height>1) place(navBar,nr); else clearLayer(navBar); } else clearLayer(navBar);
+    if(active){
+      const ar=rectOf(active);
+      indicator.style.transition="none";   // 触屏不要过渡：点下即是最终形态
+      place(indicator,ar,true);
+    }else clearLayer(indicator);
+    if(window.__liquidGlass) window.__liquidGlass.markChanged();
+    return;
+  }
+  clearLayer(navBar);
   // 左侧整列（品牌区 + 导航）共用一块大玻璃，四个顶角一个框，不分两层。
   place(sidebar,aside?rectOf(aside):null);
   place(content,pane?rectOf(pane):null);
@@ -874,7 +1036,10 @@ function syncGlass(animate=false){
     place(indicator,ar,true);
     if(!animate){ void indicator.offsetHeight; indicator.style.transition=""; }
   }
-  place(button,primary?rectOf(primary):null);
+  // 面板里没有主按钮（状态/日志/进程/本地包这类）时必须把透镜清零，
+  // 不能让 place() 直接 return 把上一页那颗留在原地——那正是"切到本地包
+  // 还留一块没有按钮的玻璃阴影"的来源。
+  if(primary) place(button,rectOf(primary)); else clearLayer(button);
   if(window.__liquidGlass) window.__liquidGlass.markChanged();
 }
 window.syncLiquidGlass=syncGlass;
@@ -888,5 +1053,45 @@ window.__liquidGlass=instance;
 syncGlass(false);
 new ResizeObserver(()=>syncGlass(false)).observe(document.body);
 window.addEventListener("resize",()=>syncGlass(false));
+// body 是满屏不动的，面板内部长高（点「添加设备」「添加软件」、列表刷新回来后内容
+// 变高变矮）时 body 尺寸不变，ResizeObserver 不触发，主按钮已经跟着下沉/上移，
+// 玻璃却停在原处——就成了"点添加设备，前面正常加行，背后那块阴影一直在"。
+// 所以直接盯 main 的子树变化，以及面板内部的滚动（滚动时按钮的视口坐标同样会变）。
+let contentRaf=0;
+const syncOnContent=()=>{
+  if(contentRaf) return;
+  contentRaf=requestAnimationFrame(()=>{
+    contentRaf=0;
+    // 面板进场动画（panel-in，scale .995 + 位移）还在跑的时候量到的不是终值，
+    // 这时同步等于把"比面板小 0.5%、偏低 9px"的那一帧烤进玻璃；
+    // 等动画结束再量一次，免得列表恰好在动画期间刷新就留下错位。
+    const p=activePane();
+    const running=p?p.getAnimations().filter(a=>a.playState==="running"):[];
+    if(running.length){
+      Promise.all(running.map(a=>a.finished.catch(()=>{}))).then(()=>syncGlass(false));
+      return;
+    }
+    syncGlass(false);
+  });
+};
+const mainEl=document.querySelector("main");
+if(mainEl){
+  new MutationObserver(syncOnContent).observe(mainEl,{childList:true,subtree:true,characterData:true});
+  mainEl.addEventListener("scroll",syncOnContent,{passive:true,capture:true});
+}
+// 面板进场动画是 scale(.995)+位移，动画中途量到的矩形不是终值：不补这一次同步，
+// 内容框玻璃会停在"比面板小 0.5%、低 0.6px"的那一帧上（验收脚本偶发报
+// 「右框贴合 pane」失败就是它，肉眼看到的是内容框右下角露一条发丝边）。
+document.addEventListener("animationend",e=>{ if(e.target.classList?.contains("pane")) syncGlass(false); });
 document.addEventListener("click",e=>{ if(e.target.closest("nav button")) requestAnimationFrame(()=>syncGlass(true)); },true);
+// 触屏是整页滚动：画布是 fixed 的，导航会跟着上下走，不同步的话透镜会留在原地飘着。
+// 用 rAF 节流，滚动期间每帧最多重排一次；导航条自身的横向滚动同理。
+let scrollRaf=0;
+const syncOnScroll=()=>{
+  if(!touchLayout()||scrollRaf) return;
+  scrollRaf=requestAnimationFrame(()=>{ scrollRaf=0; syncGlass(false); });
+};
+window.addEventListener("scroll",syncOnScroll,{passive:true});
+document.querySelector("nav")?.addEventListener("scroll",syncOnScroll,{passive:true});
+window.matchMedia("(max-width:760px)").addEventListener?.("change",()=>syncGlass(false));
 </script>

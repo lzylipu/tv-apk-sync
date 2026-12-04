@@ -3,3 +3,33 @@ __pycache__/
 data/
 *.apk
 .venv/
+
+# MiSans 字体分片（2.3M，当前页面没引用 misans.css），需要时再从本地取
+assets/fonts/
+
+# 本地工作产物：备份、归档快照、测量结果，不进仓库
+backups/
+archive-sequoia-*/
+*.bak-*
+perf-*.json
+*-results.json
+measure-*.cjs
+
+# docs 下的截图/体检目录单个都上几十上百兆，仓库只留文档和验收脚本
+docs/visual/
+docs/review/
+docs/baseline/
+docs/gate/
+docs/perf/
+docs/impl-runtime/
+docs/polish/
+docs/css-v3/
+docs/shots-latest/
+docs/v3-verify/
+docs/smoke-shots/
+docs/a11y/
+docs/a11y-audit/
+docs/acceptance/
+docs/acceptance-final/
+docs/audit/
+docs/deploy/shots/

@@ -2714,8 +2714,21 @@ var LiquidGlass = class _LiquidGlass {
   }
   /** Draw an img or video onto a local scene canvas, respecting object-fit. */
   _drawMediaFitted(targetCtx, mediaEl, natW, natH, child, r, dx, dy, dw, dh) {
+    // 关键修补：原生 drawImage 取的是图片的原始像素，CSS filter（例如暗色主题下
+    // .stage-bg 的 brightness(.42)）不会带进来。不补这一步，玻璃折射的永远是那张
+    // "没压暗"的亮壁纸，而周围的背景已经暗了——表现就是切暗色后，压在壁纸最亮
+    // 区域上的那块玻璃（移动端导航底板）死活不变暗。
+    const computed = getComputedStyle(child);
+    const cssFilter = computed.filter;
+    const applyFilter = cssFilter && cssFilter !== "none";
+    if (applyFilter) {
+      try {
+        targetCtx.filter = cssFilter;
+      } catch {
+        /* 个别浏览器不支持 ctx.filter：退回不应用滤镜，不影响主流程 */
+      }
+    }
     if (natW && natH) {
-      const computed = getComputedStyle(child);
       const fit = computed.objectFit || "fill";
       const pos = computed.objectPosition || "50% 50%";
       const src = _LiquidGlass._objectFitRect(natW, natH, r.width, r.height, fit, pos);
@@ -2723,6 +2736,7 @@ var LiquidGlass = class _LiquidGlass {
     } else {
       targetCtx.drawImage(mediaEl, dx, dy, dw, dh);
     }
+    if (applyFilter && targetCtx.filter !== "none") targetCtx.filter = "none";
   }
   _drawPriorGlassToScene(child, sampleRect, rootRect, dpr) {
     const glassCanvas = this.glassCanvases.get(child);

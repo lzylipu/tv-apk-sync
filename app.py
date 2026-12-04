@@ -66,7 +66,7 @@ def dump_yaml(data):
             if not value:
                 lines.append("  []")
                 continue
-            fields = ("name", "ip", "port") if key == "devices" else ("name", "source", "min_sdk")
+            fields = ("name", "ip", "port", "mode") if key == "devices" else ("name", "source", "min_sdk")
             for item in value:
                 first = True
                 for field in fields:
@@ -331,7 +331,7 @@ def version_gt(a, b):
 
 def asset_score(name, family):
     low = name.lower()
-    if not low.endswith(".apk"):
+    if not low.endswith(PACKAGE_EXTS):
         return None
     if family == "arm64" and re.search(r"armeabi-v7a|armv7|x86", low) and "arm64" not in low and "universal" not in low:
         return None
@@ -521,8 +521,16 @@ def install_reason(out):
         return "签名和电视上已装的不一致，已自动卸载旧包重装"
     if "VERSION_DOWNGRADE" in text:
         return "新包版本号比电视上已装的低"
-    if "OLDER_SDK" in text or "NO_MATCHING_ABIS" in text:
-        return "这个包和电视的安卓版本或 CPU 不匹配"
+    if "INSTALL_FAILED_OLDER_SDK" in text or "OLDER_SDK" in text:
+        return "这个应用要求的安卓版本比电视高，装不了"
+    if "NO_MATCHING_ABIS" in text:
+        return "这个包和电视的 CPU 架构不匹配，换对应版本再装"
+    if "MISSING_SPLIT" in text:
+        return "这是分包装，缺了分片。用 .xapk / .apks / .apkm 整包导入，别只装里面的单个 apk"
+    if "INSUFFICIENT_STORAGE" in text:
+        return "电视存储空间不够，先清理一些应用或文件再装"
+    if re.search(r"install_switch_flag|not allowed to install|USER_RESTRICTED|install.{0,6}disabled|disabled.{0,6}from pm", text, re.I):
+        return "电视禁止安装第三方应用：到「设置 → 安全 / 未知来源 / 允许安装未知应用」打开再试"
     if "INSTALL_PARSE_FAILED" in text or "NOT_APK" in text:
         return "文件不是完整 APK，下载可能中断"
     if "device offline" in text or "not found" in text:
@@ -532,6 +540,268 @@ def install_reason(out):
         return mapped
     tail = [line.strip() for line in text.splitlines() if line.strip()]
     return tail[-1] if tail else "adb 没返回原因"
+
+
+# ── 安装包形态：单 APK 与分包装（XAPK / APKS / APKM）──────────────────────────
+# 电视上的应用越来越多是分包装（base + config.<abi> + config.<density>），
+# 单 APK 直接装会报 INSTALL_FAILED_MISSING_SPLIT。这里统一拆包后用
+# adb install-multiple 一次提交，并把包里的 .obb 推到 /sdcard/Android/obb/<包名>/。
+PACKAGE_EXTS = (".apk", ".xapk", ".apks", ".apkm")
+UNPACK = DATA / "unpack"
+SHOTS = DATA / "shots"
+KNOWN_ABIS = ("arm64-v8a", "armeabi-v7a", "armeabi", "x86_64", "x86", "riscv64")
+ABI_CN = {
+    "arm64-v8a": "64 位 ARM",
+    "armeabi-v7a": "32 位 ARM",
+    "armeabi": "32 位 ARM",
+    "x86_64": "64 位 x86",
+    "x86": "32 位 x86",
+    "riscv64": "RISC-V 64",
+}
+_IDENT_CACHE = {}
+
+
+def is_package(path):
+    return Path(path).suffix.lower() in PACKAGE_EXTS
+
+
+def _stamp(path):
+    st = Path(path).stat()
+    return (str(path), st.st_size, int(st.st_mtime))
+
+
+def _unpack_dir(path):
+    st = Path(path).stat()
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(path).stem)[:60] or "pkg"
+    return UNPACK / f"{stem}-{st.st_size}-{int(st.st_mtime)}"
+
+
+def unpack_package(path):
+    """把分包装拆成 apk 列表。返回 (工作目录, apks, obbs, 包名)；单 APK 工作目录为 None。
+
+    拆解结果按「文件名+大小+修改时间」落在 /data/unpack/<...>/ 下并留有 .ok 标记，
+    同一个包多次调用（读信息、列表、真装）只解一次。
+    """
+    import zipfile
+
+    path = Path(path)
+    if path.suffix.lower() == ".apk":
+        return None, [path], [], ""
+    work = _unpack_dir(path)
+    marker = work / ".ok"
+    if marker.exists():
+        apks = sorted(work.glob("*.apk"), key=lambda p: (0 if "base" in p.name.lower() else 1, p.name))
+        obbs = sorted(work.glob("*.obb"))
+        pkg = ""
+        if (work / ".pkg").exists():
+            pkg = (work / ".pkg").read_text(encoding="utf-8").strip()
+        if apks:
+            return work, apks, obbs, pkg
+    if work.exists():
+        shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
+    apks, obbs, pkg = [], [], ""
+    with zipfile.ZipFile(path) as zf:
+        names = zf.namelist()
+        for name in names:
+            low = name.lower()
+            target = work / Path(name).name
+            if low.endswith(".apk"):
+                target.write_bytes(zf.read(name))
+                apks.append(target)
+            elif low.endswith(".obb"):
+                target.write_bytes(zf.read(name))
+                obbs.append(target)
+        for meta in ("manifest.json", "info.json", "meta.json"):
+            if meta in names:
+                try:
+                    data = json.loads(zf.read(meta).decode("utf-8", "replace"))
+                except Exception:
+                    continue
+                for key in ("package_name", "pkg", "packageName"):
+                    if isinstance(data.get(key), str) and data[key]:
+                        pkg = data[key]
+                        break
+                if not pkg and isinstance(data.get("info"), dict):
+                    for key in ("package_name", "pkg"):
+                        if isinstance(data["info"].get(key), str) and data["info"][key]:
+                            pkg = data["info"][key]
+                            break
+                if pkg:
+                    break
+    apks.sort(key=lambda p: (0 if "base" in p.name.lower() else 1, p.name))
+    if pkg:
+        (work / ".pkg").write_text(pkg, encoding="utf-8")
+    if apks:
+        marker.write_text("ok", encoding="utf-8")
+    return work, apks, obbs, pkg
+
+
+def apk_required_abis(apk_path):
+    """读 apk 里的 lib/<abi>/ 与 config.<abi>.apk 判断它需要什么 CPU 架构。读不出来返回 None。"""
+    import zipfile
+
+    found = set()
+    try:
+        with zipfile.ZipFile(apk_path) as zf:
+            for name in zf.namelist():
+                if name.startswith("lib/"):
+                    part = name.split("/")[1]
+                    if part in KNOWN_ABIS:
+                        found.add(part)
+                match = re.search(r"(?:^|/)config\.([a-z0-9_]+)\.apk$", name, re.I)
+                if match:
+                    abi = match.group(1).replace("_", "-")
+                    if abi in KNOWN_ABIS:
+                        found.add(abi)
+    except Exception:
+        return None
+    return found
+
+
+def abi_conflict(address, apk_paths):
+    """装之前先判断架构对不对得上，避免传到一半被电视拒（消息还看不懂）。对得上返回空串。"""
+    required = set()
+    for path in apk_paths:
+        got = apk_required_abis(path)
+        if got is None:
+            return ""
+        required |= got
+    if not required:
+        return ""
+    raw = prop(address, "ro.product.cpu.abilist") or prop(address, "ro.product.cpu.abi")
+    abilist = [item.strip() for item in raw.split(",") if item.strip()]
+    if not abilist:
+        return ""
+    if required & set(abilist):
+        return ""
+    is32 = "arm64-v8a" not in abilist and any(item in ("armeabi-v7a", "armeabi") for item in abilist)
+    if required == {"arm64-v8a"} and is32:
+        return "这个包是 64 位（arm64），电视是 32 位系统，装不了；换标着 32 位 / armeabi-v7a 的版本"
+    need = " / ".join(ABI_CN[item] if item in ABI_CN else item for item in sorted(required))
+    have = " / ".join(ABI_CN[item] if item in ABI_CN else item for item in abilist)
+    return f"架构不匹配：包要 {need}，电视只有 {have}"
+
+
+def install_apks(address, apks, obbs=None, package=""):
+    """单 APK 用 install -r，分包用 install-multiple -r 一次提交；成功后再推 obb。"""
+    ordered = sorted(apks, key=lambda p: (0 if "base" in p.name.lower() else 1, p.name))
+    if len(ordered) == 1:
+        code, out = adb("-s", address, "install", "-r", str(ordered[0]), timeout=300)
+    else:
+        code, out = adb("-s", address, "install-multiple", "-r", *[str(p) for p in ordered], timeout=600)
+    if code != 0 and "UPDATE_INCOMPATIBLE" in out and package:
+        log(f"{device_label(address)} 签名不一致，先卸旧包再装 {package}")
+        adb("-s", address, "shell", "pm", "uninstall", "--user", "0", package, timeout=60)
+        if len(ordered) == 1:
+            code, out = adb("-s", address, "install", "-r", str(ordered[0]), timeout=300)
+        else:
+            code, out = adb("-s", address, "install-multiple", "-r", *[str(p) for p in ordered], timeout=600)
+    if code == 0 and "Success" in out and obbs and package:
+        remote_dir = f"/sdcard/Android/obb/{package}"
+        adb("-s", address, "shell", "mkdir", "-p", remote_dir, timeout=20)
+        for item in obbs:
+            adb("-s", address, "push", str(item), f"{remote_dir}/{item.name}", timeout=180)
+    return code, out
+
+
+def install_package(address, path, cleanup=True):
+    """统一安装入口：.apk / .xapk / .apks / .apkm 都能装。返回 (返回码, adb 输出)。"""
+    path = Path(path)
+    if not is_package(path):
+        return 1, "不支持的安装包类型（只认 .apk / .xapk / .apks / .apkm）"
+    try:
+        work, apks, obbs, manifest_pkg = unpack_package(path)
+    except Exception as exc:
+        return 1, f"拆包失败：{exc}"
+    if not apks:
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
+        return 1, "这个包里没有可安装的 .apk"
+    ident = apk_identity(path)
+    package = manifest_pkg or ident.get("package") or ""
+    bad = abi_conflict(address, apks)
+    if bad:
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
+        return 1, f"INSTALL_FAILED_NO_MATCHING_ABIS {bad}"
+    try:
+        return install_apks(address, apks, obbs, package)
+    finally:
+        if work and cleanup:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def adb_bytes(*args, timeout=60):
+    try:
+        proc = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
+        if proc.returncode != 0:
+            return proc.returncode, b"", ((proc.stdout or b"") + (proc.stderr or b"")).decode("utf-8", "replace").strip()
+        return 0, proc.stdout or b"", ""
+    except subprocess.TimeoutExpired:
+        return 124, b"", f"adb timeout after {timeout}s"
+    except Exception as exc:
+        return 1, b"", f"adb 执行失败：{exc}"
+
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def screenshot(address):
+    """截电视当前画面。优先 exec-out（不落地）；老系统会破坏二进制，退回 screencap 落文件再 pull。"""
+    code, data, err = adb_bytes("-s", address, "exec-out", "screencap", "-p", timeout=90)
+    if code == 0 and data.startswith(PNG_MAGIC):
+        return data, ""
+    remote = "/sdcard/tv-apk-sync-shot.png"
+    code, out = adb("-s", address, "shell", "screencap", "-p", remote, timeout=60)
+    if code != 0:
+        return None, err or out or "截图失败"
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    local = SHOTS / f"shot-{int(time.time() * 1000)}.png"
+    code, out = adb("-s", address, "pull", remote, str(local), timeout=120)
+    adb("-s", address, "shell", "rm", "-f", remote, timeout=20)
+    if code != 0 or not local.exists():
+        return None, out or "截图回传失败"
+    return local.read_bytes(), ""
+
+
+def pair_device(host, port, code):
+    """无线调试配对：电视上「无线调试 → 使用配对码配对设备」给出的端口和 6 位码。"""
+    host = (host or "").strip()
+    port = str(port or "").strip()
+    code = str(code or "").strip()
+    if not re.fullmatch(r"[0-9A-Za-z.\-]{3,64}", host):
+        return False, "电视 IP 填得不对"
+    if not port.isdigit() or not (1 <= int(port) <= 65535):
+        return False, "配对端口要填电视上显示的那个数字"
+    if not re.fullmatch(r"\d{6}", code):
+        return False, "配对码是电视上显示的 6 位数字"
+    ret, out = adb("pair", f"{host}:{port}", code, timeout=90)
+    low = (out or "").lower()
+    if "successfully paired" not in low:
+        tail = [line.strip() for line in (out or "").splitlines() if line.strip()]
+        reason = tail[-1] if tail else "配对失败"
+        if "failed to authenticate" in low or "wrong" in low:
+            reason = "配对码不对或已过期，回电视上重新看一眼那 6 位数字"
+        elif "protocol fault" in low or "couldn't read status" in low:
+            reason = "连不上这个配对端口：确认电视「无线调试 → 使用配对码配对设备」那屏还开着，端口就是它显示的那个"
+        elif "failed to connect" in low or "cannot connect" in low or "connection refused" in low:
+            reason = "连不上这个 IP / 端口：电视和这台机器要在同一局域网，配对窗口也不能关"
+        elif "no route" in low or "timed out" in low or "timeout" in low:
+            reason = "等电视回应超时：检查 IP 对不对、电视有没有断网"
+        return False, reason
+    ok, detail = connect(f"{host}:5555")
+    if ok:
+        return True, f"{host} 配对成功，已连上 5555"
+    return True, f"{host} 配对成功，但 5555 还没连上（把电视「无线调试」开关关掉再打开，或点重连）"
+
+
+def repair_connection(address):
+    adb("disconnect", address, timeout=15)
+    ok, detail = connect(address)
+    if ok:
+        return True, "已重连"
+    return False, detail or "重连失败"
 
 
 def post_json(url, payload):
@@ -685,23 +955,44 @@ def remote_size(url):
 
 
 def apk_identity(path):
-    code, out = adb_tool("aapt", "dump", "badging", str(path), timeout=30)
+    """读包名/版本/名称。分包装（XAPK/APKS/APKM）先拆出 base.apk 再读，读不到不报错。"""
+    path = Path(path)
+    key = None
+    if path.exists():
+        try:
+            key = _stamp(path)
+        except OSError:
+            key = None
+    if key and key in _IDENT_CACHE:
+        return dict(_IDENT_CACHE[key])
+    target = path
+    if is_package(path) and path.suffix.lower() != ".apk":
+        try:
+            _work, apks, _obbs, _pkg = unpack_package(path)
+            target = next((p for p in apks if re.search(r"base", p.name, re.I)), apks[0] if apks else path)
+        except Exception:
+            target = path
+    code, out = adb_tool("aapt", "dump", "badging", str(target), timeout=30)
     if code != 0:
-        return {"package": "", "version": "", "label": ""}
-    pkg = re.search(r"package: name='([^']+)'", out)
-    ver = re.search(r"versionName='([^']*)'", out)
-    label = re.search(r"application-label:'([^']*)'", out)
-    return {
-        "package": pkg.group(1) if pkg else "",
-        "version": ver.group(1) if ver else "",
-        "label": label.group(1) if label else "",
-    }
+        ident = {"package": "", "version": "", "label": ""}
+    else:
+        pkg = re.search(r"package: name='([^']+)'", out)
+        ver = re.search(r"versionName='([^']*)'", out)
+        label = re.search(r"application-label:'([^']*)'", out)
+        ident = {
+            "package": pkg.group(1) if pkg else "",
+            "version": ver.group(1) if ver else "",
+            "label": label.group(1) if label else "",
+        }
+    if key:
+        _IDENT_CACHE[key] = dict(ident)
+    return ident
 
 
 def cache_file(rel):
     root = CACHE.resolve()
     target = (CACHE / rel).resolve()
-    if not str(target).startswith(str(root) + os.sep) or not target.is_file() or target.suffix.lower() != ".apk":
+    if not str(target).startswith(str(root) + os.sep) or not target.is_file() or not is_package(target):
         return None
     return target
 
@@ -710,7 +1001,8 @@ def cache_rows():
     if not CACHE.exists():
         return []
     rows = []
-    for path in sorted(CACHE.rglob("*.apk")):
+    found = [p for ext in PACKAGE_EXTS for p in CACHE.rglob("*" + ext) if p.is_file()]
+    for path in sorted(set(found)):
         if not path.is_file():
             continue
         ident = apk_identity(path)
@@ -749,7 +1041,7 @@ def release_groups(releases):
     for release in releases:
         if release.get("prerelease"):
             continue
-        assets = [item for item in (release.get("assets") or []) if str(item.get("name", "")).lower().endswith(".apk")]
+        assets = [item for item in (release.get("assets") or []) if str(item.get("name", "")).lower().endswith(PACKAGE_EXTS)]
         buckets = {}
         for item in assets:
             buckets.setdefault(release_shape(item["name"]), []).append(item)
@@ -769,7 +1061,7 @@ def choose_group(groups):
 
 def release_line(source):
     match = re.search(r"github\.com/([^/\s]+)/([^/\s#?]+)/releases/download/([^/\s]+)/([^?\s]+)", source.strip())
-    if not match or not match.group(4).lower().split("?")[0].endswith(".apk"):
+    if not match or not match.group(4).lower().split("?")[0].endswith(PACKAGE_EXTS):
         return None
     repo = match.group(2)[:-4] if match.group(2).endswith(".git") else match.group(2)
     return {
@@ -814,7 +1106,7 @@ def _resolve_release(source, family):
             "size": assets[0].get("size") or 0,
             "assets": [asset_payload(item) for item in assets],
         }
-    if not source.lower().split("?", 1)[0].endswith(".apk"):
+    if not source.lower().split("?", 1)[0].endswith(PACKAGE_EXTS):
         return {"key": source, "tag": "", "error": f"{source} 不是 GitHub 仓库，也不是 APK 直链"}
     name = urllib.parse.unquote(source.rstrip("/").split("/")[-1].split("?")[0]) or "app.apk"
     url = source.replace("/blob/", "/raw/")
@@ -851,7 +1143,7 @@ def directory_apks(url):
         return []
     files = []
     for row in rows:
-        if row.get("type") != "file" or not str(row.get("name", "")).lower().endswith(".apk"):
+        if row.get("type") != "file" or not str(row.get("name", "")).lower().endswith(PACKAGE_EXTS):
             continue
         files.append({"name": row["name"], "browser_download_url": row.get("download_url") or "", "size": row.get("size") or 0})
     return files
@@ -866,7 +1158,7 @@ def prune_old_apks(source, files, tag, label):
     folder = CACHE / cache_key(source)
     if not kept or not folder.exists():
         return
-    for old in folder.glob("*.apk"):
+    for old in [p for ext in PACKAGE_EXTS for p in folder.glob("*" + ext)]:
         if old.name not in kept:
             old.unlink()
             log(f"{label} 删除旧包 {old.name}")
@@ -945,12 +1237,12 @@ def once(force=False):
         if CACHE.exists():
             if source.startswith("file:"):
                 want = source.split(":", 1)[-1]
-                cached = [item for item in CACHE.rglob("*.apk") if item.is_file() and item.name == want]
+                cached = [item for ext in PACKAGE_EXTS for item in CACHE.rglob("*" + ext) if item.is_file() and item.name == want]
             else:
                 repo = github_repo(source)
                 base = urllib.parse.unquote(source.strip().split("?", 1)[0].rstrip("/").split("/")[-1])
                 hint = (repo or "").replace("/", "_") if repo else base.replace(".apk", "")
-                for item in CACHE.rglob("*.apk"):
+                for item in [p for ext in PACKAGE_EXTS for p in CACHE.rglob("*" + ext)]:
                     if not item.is_file():
                         continue
                     if (hint and (hint in item.parent.name or hint in item.name)):
@@ -1055,12 +1347,9 @@ def once(force=False):
                 changed = True
                 log(f"{now.strftime('%H:%M')} {name} {label} 已是 {installed}，跳过")
                 continue
-            code, out = adb("-s", address, "install", "-r", str(dest), timeout=300)
-            if code != 0 and "UPDATE_INCOMPATIBLE" in out:
-                # 签名和已装包不一致,直接覆盖装不上。自动卸载旧的再装新的,不丢这一步
-                log(f"{now.strftime('%H:%M')} {name} {label} 签名不一致，自动先卸载旧包再装")
-                adb("-s", address, "shell", "pm", "uninstall", "--user", "0", ident["package"], timeout=60)
-                code, out = adb("-s", address, "install", "-r", str(dest), timeout=300)
+            # 统一安装入口：单 APK 直接装，分包装（XAPK/APKS/APKM）拆开后 install-multiple，
+            # 顺带做架构预检、签名不一致自动卸旧包、obb 推送。
+            code, out = install_package(address, dest)
             shown = chosen.get("tag") or dest.name
             if code == 0 and "Success" in out:
                 state["apps"][key] = {
@@ -1126,8 +1415,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         request_path = urllib.parse.urlsplit(self.path).path
+        # /1../6 是背景对比用的同一界面副本：只把 .stage-bg 的图片地址换成
+        # 对应那张壁纸，其余 HTML 一字不改，方便逐张对比玻璃效果。
+        # 根路径 / 与这些副本共用同一份 index.html。
         if request_path == "/":
             self.send(200, PAGE_FILE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
+        elif request_path in ("/1", "/2", "/3", "/4", "/5", "/6"):
+            variant = request_path.lstrip("/")
+            page = PAGE_FILE.read_text(encoding="utf-8")
+            page = re.sub(
+                r'(<img class="stage-bg" src=")[^"]*(")',
+                lambda m: m.group(1) + "/assets/bg-" + variant + ".jpg" + m.group(2),
+                page,
+                count=1,
+            )
+            self.send(200, page, "text/html; charset=utf-8")
         elif request_path in ("/logo.png", "/favicon.png"):
             icon = PAGE_FILE.with_name("assets") / self.path.lstrip("/")
             self.send(200, icon.read_bytes(), "image/png")
@@ -1259,6 +1561,18 @@ class Handler(BaseHTTPRequestHandler):
             # 注意: 不在 GET 里写 state.json。once() 循环会维护 offline 冷却,
             # GET 处理器写 .tmp 会与主循环并发竞争导致 FileNotFoundError。
             self.send(200, json.dumps(rows, ensure_ascii=False))
+        elif self.path.startswith("/api/shot"):
+            from urllib.parse import urlparse, parse_qs
+            query = parse_qs(urlparse(self.path).query)
+            name = (query.get("name") or [""])[0]
+            if not re.fullmatch(r"[0-9A-Za-z._-]+\.png", name or ""):
+                self.send(400, "名字不对", "text/plain; charset=utf-8")
+                return
+            target = (SHOTS / name).resolve()
+            if not str(target).startswith(str(SHOTS.resolve()) + os.sep) or not target.is_file():
+                self.send(404, "没有这张截图", "text/plain; charset=utf-8")
+                return
+            self.send(200, target.read_bytes(), "image/png")
         elif self.path == "/api/log":
             lines = LOG.read_text(encoding="utf-8").splitlines() if LOG.exists() else []
             text = "\n".join(reversed(lines[-50:])) if lines else "还没有日志"
@@ -1405,6 +1719,41 @@ class Handler(BaseHTTPRequestHandler):
                     result = "失败：" + (action_reason(raw) or "退出码 " + str(code))
                 log(f"{device_label(address)} {act_names.get(action, action)} {package}：{result}")
                 self.send(200, result, "text/plain; charset=utf-8")
+            elif self.path == "/api/pair":
+                body = self.read_json()
+                ok, text = pair_device(body.get("ip", ""), body.get("port", ""), body.get("code", ""))
+                log(f"无线调试配对 {body.get('ip','')}:{'成功' if ok else '失败'} {text}")
+                self.send(200 if ok else 400, text, "text/plain; charset=utf-8")
+            elif self.path == "/api/repair":
+                body = self.read_json()
+                address = body.get("address", "")
+                if not known_address(address):
+                    self.send(400, "先选一台已保存的设备", "text/plain; charset=utf-8")
+                    return
+                ok, text = repair_connection(address)
+                log(f"{device_label(address)} 重连{'成功' if ok else '失败'}：{text}")
+                self.send(200 if ok else 400, text, "text/plain; charset=utf-8")
+            elif self.path == "/api/screenshot":
+                body = self.read_json()
+                address = body.get("address", "")
+                if not known_address(address):
+                    self.send(400, "先选一台已保存的设备", "text/plain; charset=utf-8")
+                    return
+                data, err = screenshot(address)
+                if not data:
+                    log(f"{device_label(address)} 截屏失败：{err}")
+                    self.send(200, json.dumps({"ok": False, "error": err or "截图失败"}, ensure_ascii=False))
+                    return
+                SHOTS.mkdir(parents=True, exist_ok=True)
+                safe = re.sub(r"[^0-9A-Za-z._-]+", "_", address)
+                name = f"{safe}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.png"
+                (SHOTS / name).write_bytes(data)
+                # 只留最近 20 张，别让截图把 /data 撑大
+                shots = sorted(SHOTS.glob("*.png"), key=lambda p: p.stat().st_mtime, reverse=True)
+                for old in shots[20:]:
+                    old.unlink(missing_ok=True)
+                log(f"{device_label(address)} 截屏已保存 {name}")
+                self.send(200, json.dumps({"ok": True, "name": name, "url": f"/api/shot?name={urllib.parse.quote(name)}"}, ensure_ascii=False))
             elif self.path == "/api/kill":
                 body = self.read_json()
                 address = body.get("address", "")
@@ -1436,13 +1785,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not known_address(address):
                         self.send(400, "先选一台已保存的设备", "text/plain; charset=utf-8")
                         return
-                    code, out = adb("-s", address, "install", "-r", str(path), timeout=300)
-                    if code != 0 and "UPDATE_INCOMPATIBLE" in out:
-                        ident = apk_identity(path)
-                        pkg = ident.get("package") or ""
-                        if pkg:
-                            adb("-s", address, "shell", "pm", "uninstall", "--user", "0", pkg, timeout=60)
-                            code, out = adb("-s", address, "install", "-r", str(path), timeout=300)
+                    code, out = install_package(address, path)
                     name = device_label(address)
                     if code == 0 and "Success" in out:
                         log(f"手动推送 {path.name} → {name} 成功")
@@ -1504,7 +1847,7 @@ def save_uploads(handler):
         if part.get_content_maintype() == "multipart":
             continue
         name = Path(part.get_filename() or "").name
-        if not name.lower().endswith(".apk"):
+        if not name.lower().endswith(PACKAGE_EXTS):
             continue
         dest = CACHE / name
         payload = part.get_payload(decode=True)
@@ -1515,9 +1858,9 @@ def save_uploads(handler):
             ident = apk_identity(dest)
         except Exception:
             ident = {"package": "", "version": "", "label": ""}
-        added.append({"name": ident["label"] or name[:-4], "source": f"file:{name}", "package": ident["package"]})
+        added.append({"name": ident["label"] or Path(name).stem, "source": f"file:{name}", "package": ident["package"]})
     if not added:
-        return [], "没有 APK"
+        return [], "没有安装包（只认 .apk / .xapk / .apks / .apkm）"
     return added, ""
 
 

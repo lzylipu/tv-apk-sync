@@ -13,9 +13,21 @@ A local web console for Android TV and projectors. It checks one GitHub release 
 
 Save a device, a name, and a link. The apps page can import several local APKs at once. Cached files can be downloaded, deleted, or pushed. Installed apps can be stopped, cleared, disabled, or removed. Processes are sorted by memory. Offline devices show "offline" on those pages.
 
+## ✨ Features
+
+- 🎨 Liquid glass UI (macOS 27 style): a WebGL refraction layer paints the shell, with separate light and dark materials and the same lens on mobile
+- 🗂️ Packages: `.apk`, `.xapk`, `.apks`, `.apkm`. Split packages are unpacked automatically and installed with `install-multiple` (base first); a bundled `.obb` goes to `/sdcard/Android/obb/<package>/`
+- 🧬 ABI pre-flight: a 64-bit package on a 32-bit box is rejected with an explanation before any install command runs. If the archive cannot be read, it is allowed through and the TV decides
+- 📱 Wireless debugging pairing: Google TV and newer Sony units need a one-time pairing. Pick「无线调试」on that device row, enter the pairing port and the 6-digit code; after success the row turns back into a plain ADB device
+- 📸 One-click screenshot of an online device, kept server-side (latest 20)
+- 🔌 One-click reconnect for a dropped device
+- 🔁 Release lines are tracked by filename shape, so `1.8.1 → 1.8.2` stays on the same line
+
 ## 🚀 Quick Start
 
 The TV needs developer options, USB debugging, and network debugging on port `5555`. The machine running Docker must be on the same LAN.
+
+Google TV and newer Sony units need a one-time wireless-debugging pairing first: on the TV go Settings → Developer options → Wireless debugging → Pair device with pairing code, then enter the pairing port and the 6-digit code on that device row (mode「无线调试」) and press「配对并连接」. The row turns into a plain ADB device once paired.
 
 ```bash
 mkdir -p /volume1/docker/tv-apk-sync/data

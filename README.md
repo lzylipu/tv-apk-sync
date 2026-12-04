@@ -21,7 +21,13 @@ The left side is navigation. Devices, sources, and notices are saved first. Cach
 ## ✨ 特性 / Features
 
 - 📺 网页看设备是否在线，显示型号、安卓版本、CPU
+- 🎨 液态玻璃界面（macOS 27 风格）：WebGL 折射层画外壳，明暗两套材质，手机端是同一颗透镜
 - 📦 填 GitHub 仓库，或一条 APK 直链。不用先填包名
+- 🗂️ 安装包认 `.apk` / `.xapk` / `.apks` / `.apkm`：分包装自动拆开，按 base 优先 `install-multiple`，包里的 `.obb` 自动推到 `/sdcard/Android/obb/<包名>/`
+- 🧬 装前预检 CPU 架构：32 位盒子装 64 位包会直接拦下并说明，不发安装命令；读不出结构时放行交给电视判断
+- 📱 无线调试配对：Google TV、新款索尼这类必须先配对的设备，选「无线调试」填配对端口和 6 位配对码，配对成功后自动转成普通 ADB 设备
+- 📸 设备在线时可一键截屏，图片存服务端、只留最近 20 张
+- 🔌 设备掉线可一键重连，不用等下一轮
 - 🔁 GitHub 直链会记住文件名骨架。`1.8.1` 后面变成 `1.8.2`、`1.9.1`，仍认同一条发布线
 - 🧠 下载后用 `aapt` 读安卓包名和版本，再和电视上的版本比
 - 🌐 GitHub 查版本/下载内置 gh-proxy 等免费代理自动回退，公开仓库免 token，不再被 403 限流卡住
@@ -40,6 +46,8 @@ The left side is navigation. Devices, sources, and notices are saved first. Cach
 ### 前置条件 / Prerequisites
 
 电视或投影仪打开开发者选项、USB 调试、网络调试，端口固定 `5555`。跑容器的设备和电视在同一个局域网。
+
+Google TV、新款索尼这类设备必须先做一次「无线调试」配对：电视上 设置 → 开发者选项 → 无线调试 → 使用配对码配对设备，把电视上显示的配对端口和 6 位配对码填进设备页那一行的「无线调试」，点「配对并连接」，成功后这一行自动变成 ADB 设备。
 
 Android 11 及以上的无线调试端口会变。要固定 5555，先连上后执行一次：
 
@@ -112,6 +120,7 @@ compose 里已经写了同样的端口 `8088:8080` 和目录 `./data:/data`。�
 | 字段 | 作用 |
 |---|---|
 | `devices[].ip` / `port` | 电视地址，端口默认 5555 |
+| `devices[].mode` | `adb`（默认，直接连 5555）或 `pair`（这一行还没做无线调试配对） |
 | `apps[].name` | 页面上显示的名称 |
 | `apps[].source` | `用户名/仓库`、仓库网址，或以 `.apk` 结尾的直链 |
 | `apps[].min_sdk` | 可选。低于这个安卓版本的设备不装（安卓版本号，如 21 = Android 5.0） |
@@ -127,8 +136,10 @@ GitHub 发布页直链会按文件名骨架跟踪新版本。不是 GitHub 发�
 ## 🧪 测试 / Testing
 
 ```bash
-python3 -m unittest tests.abi_select tests.config_cache -v
+python3 -m unittest tests.abi_select tests.config_cache tests.install_packages -v
 ```
+
+`tests/install_packages.py` 用替身 adb/aapt 覆盖分包装拆解与缓存、ABI 预检、`install-multiple` 参数顺序、obb 推送、签名冲突重装、配对三种错误、截屏双路径和路径穿越拦截。
 
 ## 📁 项目结构 / Project Structure
 
@@ -139,9 +150,15 @@ tv-apk-sync/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── config.example.yaml
+├── assets/                 # 液态玻璃库、壁纸、图标
+├── docs/
+│   ├── design/             # 液态玻璃四层模型
+│   ├── features-from-boxadb.md
+│   └── deploy/verify-ui.cjs # 界面回归验收（Playwright）
 ├── tests/
 │   ├── abi_select.py
-│   └── config_cache.py
+│   ├── config_cache.py
+│   └── install_packages.py
 └── .github/workflows/docker-publish.yml
 ```
 
