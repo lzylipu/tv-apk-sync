@@ -165,20 +165,28 @@ p+small{display:block;margin:6px 0 0;font-size:12px;line-height:1.4}
 }
 
 /* ── ybouane/liquidglass visual system ─────────────────────────────── */
-/* 背景回到 ybouane/liquidglass 官方演示站那张高纹理森林背景
-   （assets/liquidglass-bg.avif，3000×1994）——这是用户认可的那一版。
-   照片背景必须留在 root 内：库按 root 内的背景图做折射采样，
+/* 背景：assets/liquidglass-savanna-16x9.jpg（必应经典草原壁纸，
+   雌猎豹与幼崽，桑布鲁，肯尼亚；原图竖版 1080×4360，
+   已从中间裁成 16:9 横版，铺满时不再被压成一条）。
+   背景图以 <img> 放在 root 内：库按 root 内的背景做折射采样，
    用 CSS 渐变库采样不到，玻璃会变成一块透明灰。 */
-:root{--glass:rgba(255,255,255,.08);--fill:rgba(255,255,255,.10);--field:rgba(255,255,255,.13);--line:rgba(255,255,255,.20);--ink:#f7f8fb;--muted:rgba(247,248,251,.66);--stage:#11131a;--glow:linear-gradient(140deg,#a0aec0 0%,#cbd5e0 45%,#edf2f7 100%)}
-:root[data-theme="dark"]{--glass:rgba(9,11,17,.18);--fill:rgba(255,255,255,.07);--field:rgba(255,255,255,.09);--line:rgba(255,255,255,.13);--ink:#f7f8fb;--muted:rgba(247,248,251,.62);--glow:linear-gradient(140deg,#1a365d 0%,#2a4365 45%,#1a202c 100%)}
+/* 明暗切换：官方演示页的思路是"换背景 + 换玻璃色调"，而不是换文字色
+   （玻璃面上文字两套都得是高对比白）。所以暗色主题下我们：
+   - 背景图整体压暗 + 加重冷色罩（.stage-bg 的 filter）
+   - 玻璃层自身变量整体加深，让玻璃更厚、投影更沉
+  文字色两套都是白，这符合玻璃面板的可读性要求，不是 bug。 */
+:root{--glass:rgba(255,255,255,.08);--fill:rgba(255,255,255,.10);--field:rgba(255,255,255,.13);--line:rgba(255,255,255,.20);--ink:#f7f8fb;--muted:rgba(247,248,251,.66);--stage:#11131a;--bg-filter:saturate(1.02) brightness(.92);--bg-tint:linear-gradient(155deg,rgba(8,16,12,.06),rgba(10,18,14,.14) 50%,rgba(6,12,8,.20));--stage-underlay:#0d1a12;--pane-bg:rgba(255,255,255,.05)}
+:root[data-theme="dark"]{--glass:rgba(4,8,14,.34);--fill:rgba(255,255,255,.05);--field:rgba(255,255,255,.07);--line:rgba(255,255,255,.13);--ink:#f7f8fb;--muted:rgba(247,248,251,.62);--stage:#060a10;--bg-filter:saturate(.72) brightness(.42);--bg-tint:linear-gradient(155deg,rgba(4,10,8,.30),rgba(6,10,18,.40) 50%,rgba(2,6,10,.52));--stage-underlay:#050a0e;--pane-bg:rgba(0,0,0,.10)}
 *{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
 body{background:#11131a;font-family:"SF Pro Display","SF Pro Text",-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif;letter-spacing:-.012em}
-.liquid-stage{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:#0d1a12}
-/* 官方森林背景：原样铺满、只做极轻的压暗，保证白字读得清。
-   不再加 blur——背景越清晰，玻璃层的折射和色散才越明显。 */
-.stage-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:saturate(1.02) brightness(.92)}
+.liquid-stage{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:var(--stage-underlay)}
+/* 彩色渐变背景：原样铺满、只做极轻的压暗，保证白字读得清。
+   不再加 blur——背景越清晰，玻璃层的折射和色散才越明显。
+   亮/暗两套的差别只在 filter 的亮度与那层 tint：暗色不是换一张图，
+   而是把同一张渐变压暗并加重冷色罩，玻璃随之变厚。 */
+.stage-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:var(--bg-filter);transition:filter .45s ease}
 .liquid-stage::before{content:"";position:absolute;inset:0;
-  background:linear-gradient(155deg,rgba(8,16,12,.06),rgba(10,18,14,.14) 50%,rgba(6,12,8,.20))}
+  background:var(--bg-tint);transition:background .45s ease}
 .glass-layer{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:1}
 /* 玻璃层自身裁剪：库给 .glass-layer 写死 overflow:visible 并铺一块各边外扩
    20px 的 canvas（assets/liquidglass.js SHADOW_PAD=20），那是给投影留的边距。
@@ -198,10 +206,18 @@ aside{margin:0 18px 0 0;padding:0;border:0;background:transparent!important;back
 .brand{height:66px;margin:0 0 10px;padding:12px 14px 12px 12px;border-radius:22px;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important}
 .brandbox{background:none!important;border:0!important;box-shadow:none!important;padding:0!important;backdrop-filter:none!important}
 .mark{width:40px;height:40px;border-radius:14px;box-shadow:0 8px 24px -10px rgba(0,0,0,.65)}
-.brand h1{font-size:17px;font-weight:700;letter-spacing:-.03em}.brand p{font-size:12px;opacity:.72}
+/* 品牌区：一个短名，不写副标题——介绍交给右侧面板里的小字。 */
+.brand h1{font-size:20px;font-weight:800;letter-spacing:-.02em;line-height:1.2;margin:0}
+.brand p{display:none}
 .theme{width:40px;height:40px;background:rgba(255,255,255,.13)!important;border:1px solid rgba(255,255,255,.18)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 10px 24px -14px rgba(0,0,0,.8)}
 nav{position:relative;gap:4px;padding:9px!important;border-radius:22px;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important}
-nav button{position:relative;z-index:2;border:0!important;background:transparent!important;border-radius:17px;padding:12px 13px;color:rgba(255,255,255,.76);font-weight:560;box-shadow:none!important;transition:color .2s ease,background .2s ease,backdrop-filter .2s ease}
+/* 导航项整体居中：图标与文字同一行（图标在左、文字在右），整块内容水平居中。
+   文字块固定 4em 宽——最长标签是「已装应用」4 个汉字，
+   2 字、3 字、4 字的标签因此左右同宽地铺满同一格，
+   短标签不会缩成一小块，长标签也不会挤出格子。 */
+nav button{position:relative;z-index:2;border:0!important;background:transparent!important;border-radius:17px;padding:12px 6px!important;color:rgba(255,255,255,.76);font-weight:560;box-shadow:none!important;transition:color .2s ease,background .2s ease,backdrop-filter .2s ease;display:flex!important;flex-direction:row;align-items:center;justify-content:center;gap:10px;text-align:center}
+nav button>svg{width:19px;height:19px;flex:none;opacity:.9;filter:drop-shadow(0 1px 4px rgba(0,0,0,.4))}
+nav button>span{display:block;width:4em;text-align:center;letter-spacing:0}
 /* 选中态不再用 CSS 色块冒充玻璃：真正的折射由 #navGlass（WebGL 液态玻璃透镜）画，
    按钮自身只负责文字与图标高亮。圆角 22px 与大框 40px 同属一个半径家族，
    内嵌在大框里不会显得各画各的。 */
@@ -216,7 +232,7 @@ nav hr{border-color:rgba(255,255,255,.13);margin:7px 10px}
 main{padding:0!important;min-width:0}
 /* 右侧内容框：液态玻璃（WebGL glass 层）自己负责折射，这里不再叠 backdrop-filter，
    否则等于糊两层、通透感就没了。只留极淡的底色和投影。 */
-.pane{display:none;border:0!important;border-radius:40px!important;background:rgba(255,255,255,.05)!important;box-shadow:0 30px 76px -40px rgba(0,0,0,.9)!important;backdrop-filter:none!important;padding:26px!important;min-height:calc(100vh - 36px);max-width:1500px;margin:0 auto}
+.pane{display:none;border:0!important;border-radius:40px!important;background:var(--pane-bg,rgba(255,255,255,.05))!important;box-shadow:0 30px 76px -40px rgba(0,0,0,.9)!important;backdrop-filter:none!important;padding:26px!important;min-height:calc(100vh - 36px);max-width:none;margin:0}
 .pane.on{display:block;animation:panel-in .28s cubic-bezier(.2,.8,.2,1)}
 @keyframes panel-in{from{opacity:.35;transform:translateY(8px) scale(.995)}to{opacity:1;transform:none}}
 h2{font-size:24px;font-weight:730;letter-spacing:-.035em;margin-bottom:8px!important;text-shadow:0 2px 16px rgba(0,0,0,.28)}
@@ -251,7 +267,7 @@ pre{background:rgba(5,8,14,.42)!important;border-color:rgba(255,255,255,.13)!imp
 
 </style>
 <div id="glassRoot" class="liquid-stage">
-  <img class="stage-bg" src="/assets/liquidglass-bg.avif" alt="" crossorigin="anonymous">
+  <img class="stage-bg" src="/assets/liquidglass-savanna-16x9.jpg" alt="" crossorigin="anonymous">
   <div id="sidebarGlass" class="glass-layer" data-config='{"floating":false,"cornerRadius":40,"blurAmount":0.30,"brightness":-0.14,"edgeHighlight":0.08,"shadowOpacity":0.22}'></div>
   <div id="contentGlass" class="glass-layer" data-config='{"floating":false,"cornerRadius":40,"blurAmount":0.24,"brightness":-0.10,"edgeHighlight":0.06,"shadowOpacity":0.18}'></div>
   <div id="navGlass" class="glass-layer" data-config='{"cornerRadius":22,"zRadius":16,"blurAmount":0,"chromAberration":0.20,"refraction":1.2,"edgeHighlight":0.20,"shadowOpacity":0.25,"tintStrength":0.35,"brightness":0.08}'></div>
@@ -259,7 +275,7 @@ pre{background:rgba(5,8,14,.42)!important;border-color:rgba(255,255,255,.13)!imp
 </div>
 <div class="shell">
 <aside>
-  <div class="brand"><div class="brandbox"><img class="mark" src="/logo.png" alt="电视装包"><div><h1>电视装包</h1><p>连接、装包、看进程</p></div></div><button class="theme" id="themeBtn" onclick="toggleTheme()" title="明暗" aria-label="明暗"><svg class="moon" viewBox="0 0 24 24"><path d="M15 3a9 9 0 1 0 6 15 7 7 0 0 1-6-15z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg></button></div>
+  <div class="brand"><div class="brandbox"><img class="mark" src="/logo.png" alt="电视装包"><div><h1>Android TV 助手</h1></div></div><button class="theme" id="themeBtn" onclick="toggleTheme()" title="明暗" aria-label="明暗"><svg class="moon" viewBox="0 0 24 24"><path d="M15 3a9 9 0 1 0 6 15 7 7 0 0 1-6-15z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg></button></div>
   <nav>
     <button class="on" data-pane="devices" onclick="show('devices',this)"><svg viewBox="0 0 24 24"><path d="M4 6h16v10H4z"/><path d="M8 20h8v-2H8z"/></svg><span>设备</span></button>
     <button data-pane="apps" onclick="show('apps',this)"><svg viewBox="0 0 24 24"><path d="M6 4h5v5H6zM13 4h5v5h-5zM6 11h5v5H6zM13 11h5v5h-5z"/></svg><span>软件</span></button>
@@ -377,6 +393,30 @@ pre{background:rgba(5,8,14,.42)!important;border-color:rgba(255,255,255,.13)!imp
 function applyTheme(theme){
   document.documentElement.dataset.theme=theme;
   localStorage.setItem("tv-theme", theme);
+  // 玻璃层参数也要跟着主题走：暗色下玻璃更厚、更沉。
+  // 官方库的 data-config 只在 init 时读一次，所以这里按主题改 dataset 后
+  // 手动重建实例；这也是 ybouane 演示页"切换明暗后玻璃同步变厚"的做法。
+  const dark = theme === "dark";
+  const cfgFor = (base, darkPatch) => JSON.stringify(Object.assign({}, base, dark ? darkPatch : {}));
+  const sidebar = document.getElementById("sidebarGlass");
+  const content = document.getElementById("contentGlass");
+  if (sidebar) sidebar.dataset.config = cfgFor(
+    {floating:false,cornerRadius:40,blurAmount:0.30,brightness:-0.14,edgeHighlight:0.08,shadowOpacity:0.22},
+    {brightness:-0.26,blurAmount:0.34,edgeHighlight:0.05,shadowOpacity:0.34}
+  );
+  if (content) content.dataset.config = cfgFor(
+    {floating:false,cornerRadius:40,blurAmount:0.24,brightness:-0.10,edgeHighlight:0.06,shadowOpacity:0.18},
+    {brightness:-0.20,blurAmount:0.28,edgeHighlight:0.04,shadowOpacity:0.28}
+  );
+  if (window.__liquidGlass) {
+    // 让库重新读 data-config 并重画。
+    // _getConfig() 用 dataset.config 作为缓存键，改字符串即可自动失效；
+    // 这里再显式清掉缓存键，双保险，然后 markChanged 触发重绘。
+    [sidebar, content].forEach(el => {
+      if (el) el.configCacheKey = null;
+    });
+    window.__liquidGlass.markChanged?.();
+  }
 }
 function toggleTheme(){applyTheme(document.documentElement.dataset.theme==="dark"?"light":"dark")}
 applyTheme(localStorage.getItem("tv-theme")||"light");
