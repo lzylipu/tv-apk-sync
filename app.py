@@ -1125,11 +1125,26 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(size).decode("utf-8") or "{}")
 
     def do_GET(self):
-        if self.path == "/":
+        request_path = urllib.parse.urlsplit(self.path).path
+        if request_path == "/":
             self.send(200, PAGE_FILE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
-        elif self.path in ("/logo.png", "/favicon.png"):
+        elif request_path in ("/logo.png", "/favicon.png"):
             icon = PAGE_FILE.with_name("assets") / self.path.lstrip("/")
             self.send(200, icon.read_bytes(), "image/png")
+        elif self.path.startswith("/assets/"):
+            # Serve only regular files below assets; local fonts and the pinned
+            # LiquidGlass bundle must work without a system CJK font or CDN.
+            assets = PAGE_FILE.with_name("assets").resolve()
+            relative = urllib.parse.unquote(request_path).lstrip("/")
+            asset = (PAGE_FILE.parent / relative).resolve()
+            if not asset.is_relative_to(assets) or not asset.is_file():
+                self.send(404, "Not found", "text/plain; charset=utf-8")
+                return
+            content_type = {
+                ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2",
+            }.get(asset.suffix.lower(), "application/octet-stream")
+            self.send(200, asset.read_bytes(), content_type)
         elif self.path == "/api/config":
             self.send(200, json.dumps(current_config(), ensure_ascii=False))
         elif self.path == "/api/config.yaml":
