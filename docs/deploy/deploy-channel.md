@@ -1,6 +1,6 @@
 # tv-apk-sync 部署通道（镜像内置 /app 场景）
 
-日期：2026-12-01 / 02　主机：10.10.0.8　容器：`tv-apk-sync`　镜像：`tv-apk-sync:local`　端口：`8088:8080`
+日期：2026-12-01 / 02　主机：192.168.1.10　容器：`tv-apk-sync`　镜像：`tv-apk-sync:local`　端口：`8088:8080`
 
 本文只解决「怎么把新 index.html 安全上线并回滚」。不修改 index.html 内容、不改业务逻辑、不做视觉改造。
 
@@ -68,7 +68,7 @@ docker run -d --name tv-apk-sync --restart unless-stopped -p 8088:8080 \
 
 ```bash
 # 部署（源 index.html 必填）
-./deploy.sh --src <path/to/index.html> [--host 10.10.0.8] [--assets <dir>] [--dry-run]
+./deploy.sh --src <path/to/index.html> [--host 192.168.1.10] [--assets <dir>] [--dry-run]
 
 # 查看状态（容器/端口/挂载/三处 md5）
 ./deploy.sh --status
@@ -93,7 +93,7 @@ docker run -d --name tv-apk-sync --restart unless-stopped -p 8088:8080 \
 源文件取自线上：`# rssh.py 'cat /opt/tv-apk-sync/index.html'` → `/tmp/live-index-f355.html`，md5 `f355224a…`（与线上一致）。
 
 ```
-$ ./deploy.sh --src /tmp/live-index-f355.html --host 10.10.0.8
+$ ./deploy.sh --src /tmp/live-index-f355.html --host 192.168.1.10
 [deploy 00:05:32] 源文件：/tmp/live-index-f355.html md5=f355224a1f38c80f0f1580d2ab21c02f
 [deploy 00:05:33] 部署前 md5: container=f355224a… host=f355224a… http=f355224a…
 [deploy 00:05:34] 备份线上 index.html → /opt/tv-apk-sync/deploy/backups/index.html.20261202-000532（含 md5 记录）
@@ -111,7 +111,7 @@ data_bind /opt/tv-apk-sync/data:/data
 /api/devices 200
 /api/log 200
 /api/cache 200
-[deploy 00:05:49] 部署成功；回滚命令：deploy.sh --rollback --host 10.10.0.8
+[deploy 00:05:49] 部署成功；回滚命令：deploy.sh --rollback --host 192.168.1.10
 EXIT=0
 ```
 
@@ -138,7 +138,7 @@ sync.log
 
 ### 浏览器门禁（Playwright + 指定 Chrome）
 
-`/tmp/gate.cjs`（`require('/home/agent/.hermes/workspace/node_modules/playwright')`，chrome-150.0.7871.24）：
+`/tmp/gate.cjs`（`require('~/workspace/node_modules/playwright')`，chrome-150.0.7871.24）：
 
 ```json
 {
@@ -152,9 +152,9 @@ sync.log
   "consoleErrors": [],
   "apiBad": [],
   "apiAll": [
-    "200 http://10.10.0.8:8088/api/config",
-    "200 http://10.10.0.8:8088/api/devices",
-    "200 http://10.10.0.8:8088/api/log"
+    "200 http://192.168.1.10:8088/api/config",
+    "200 http://192.168.1.10:8088/api/devices",
+    "200 http://192.168.1.10:8088/api/log"
   ]
 }
 ```
@@ -164,10 +164,10 @@ sync.log
 ### 回滚与幂等（均实测）
 
 ```
-$ ./deploy.sh --src /tmp/live-index-f355.html --host 10.10.0.8   # 第二次
+$ ./deploy.sh --src /tmp/live-index-f355.html --host 192.168.1.10   # 第二次
 [deploy 00:02:30] …（幂等跳过，无写盘无重启）
 
-$ ./deploy.sh --rollback --host 10.10.0.8
+$ ./deploy.sh --rollback --host 192.168.1.10
 [deploy 00:02:30] 回滚：移除 index.html 只读 bind mount，恢复镜像内置版本 (image tv-apk-sync:local)
 RUN_OK
 http_code 200
@@ -202,9 +202,9 @@ data_volume /opt/tv-apk-sync/data:/data
 - 实测窗口：`docker stop` + `docker rm` + `docker run` 到首页重新 200 约 **3 秒**（脚本日志 `00:05:35` → `00:05:49` 含 14s 是 40×1s 轮询的等待上限，实际 200 更早）。
 - 恢复确认（脚本已内置，也可手工）：
   ```bash
-  curl -s -o /dev/null -w '%{http_code}\n' http://10.10.0.8:8088/          # 期望 200
-  curl -s http://10.10.0.8:8088/ | md5sum                                  # 期望 = 源 md5
-  for p in config devices log cache; do curl -s -o /dev/null -w "$p %{http_code}\n" http://10.10.0.8:8088/api/$p; done
+  curl -s -o /dev/null -w '%{http_code}\n' http://192.168.1.10:8088/          # 期望 200
+  curl -s http://192.168.1.10:8088/ | md5sum                                  # 期望 = 源 md5
+  for p in config devices log cache; do curl -s -o /dev/null -w "$p %{http_code}\n" http://192.168.1.10:8088/api/$p; done
   docker ps --filter name=tv-apk-sync --format '{{.Names}} {{.Image}} {{.Ports}} {{.Status}}'
   ```
 - 若首页非 200：`./deploy.sh --rollback`，30s 内回到镜像内置版本。
@@ -214,7 +214,7 @@ data_volume /opt/tv-apk-sync/data:/data
 ## 7. 回滚（一条命令）
 
 ```bash
-/home/agent/.hermes/workspace/projects/tv-apk-sync/docs/deploy/deploy.sh --rollback --host 10.10.0.8
+~/workspace/projects/tv-apk-sync/docs/deploy/deploy.sh --rollback --host 192.168.1.10
 ```
 
 等价手工命令：
@@ -288,7 +288,7 @@ $ grep -n 'startswith("/assets/")' /opt/tv-apk-sync/deploy/stage/app.py
 
 1. 确认是否真的丢了：
    ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' http://10.10.0.8:8088/assets/theme-v2.css   # 期望 200；404 = 已丢
+   curl -s -o /dev/null -w '%{http_code}\n' http://192.168.1.10:8088/assets/theme-v2.css   # 期望 200；404 = 已丢
    docker inspect tv-apk-sync --format '{{range .HostConfig.Binds}}{{println .}}{{end}}'
    ```
 2. 把路由改动回灌到**仓库文件 + 镜像构建**（根治，二选一或都做）：
@@ -296,21 +296,21 @@ $ grep -n 'startswith("/assets/")' /opt/tv-apk-sync/deploy/stage/app.py
    - 重建镜像：`docker build -t tv-apk-sync:local /opt/tv-apk-sync`（上下文需含带路由的 app.py 与 assets/*.css）→ 之后 recreate 不再丢。
 3. 重新挂载（不重建镜像的临时恢复）：
    ```bash
-   /home/agent/.hermes/workspace/projects/tv-apk-sync/docs/deploy/deploy.sh \
-     --src /home/agent/.hermes/workspace/projects/tv-apk-sync/index.html \
-     --assets /home/agent/.hermes/workspace/projects/tv-apk-sync/assets \
-     --app-py /home/agent/.hermes/workspace/projects/tv-apk-sync/app.py \
-     --host 10.10.0.8
+   ~/workspace/projects/tv-apk-sync/docs/deploy/deploy.sh \
+     --src ~/workspace/projects/tv-apk-sync/index.html \
+     --assets ~/workspace/projects/tv-apk-sync/assets \
+     --app-py ~/workspace/projects/tv-apk-sync/app.py \
+     --host 192.168.1.10
    ```
    依据：`deploy.sh:229-231` 三条 `binds+=`；`deploy.sh:204-208` 上传 app.py 到 stage。
 4. 重启后验证 `/assets/*` 返回 200：
    ```bash
    for p in theme-v2.css theme-v3.css; do
-     curl -s -o /dev/null -w "$p %{http_code} %{size_download}\n" http://10.10.0.8:8088/assets/$p
+     curl -s -o /dev/null -w "$p %{http_code} %{size_download}\n" http://192.168.1.10:8088/assets/$p
    done
    # 期望：theme-v2.css 200 15478 / theme-v3.css 200 7561（2026-12-02 实测值）
-   curl -s http://10.10.0.8:8088/assets/theme-v2.css | md5sum   # 期望 4f5166cd281ef5a6bff156a1af229acc
-   curl -s http://10.10.0.8:8088/assets/theme-v3.css | md5sum   # 期望 915f41b51b64669c06cb3756376060c7
+   curl -s http://192.168.1.10:8088/assets/theme-v2.css | md5sum   # 期望 4f5166cd281ef5a6bff156a1af229acc
+   curl -s http://192.168.1.10:8088/assets/theme-v3.css | md5sum   # 期望 915f41b51b64669c06cb3756376060c7
    ```
 
 ### 9.3 index.html 只读 bind mount 与 `docker cp` 的关系（哪些可写、哪些只读）
@@ -334,13 +334,13 @@ $ grep -n 'startswith("/assets/")' /opt/tv-apk-sync/deploy/stage/app.py
 # 本地
 md5sum index.html assets/theme-v2.css assets/theme-v3.css
 # 宿主（含 stage）
-python3 /home/agent/.hermes/workspace/rssh.py 'md5sum /opt/tv-apk-sync/deploy/stage/index.html /opt/tv-apk-sync/deploy/stage/assets/theme-v2.css /opt/tv-apk-sync/deploy/stage/assets/theme-v3.css'
+python3 ~/workspace/rssh.py 'md5sum /opt/tv-apk-sync/deploy/stage/index.html /opt/tv-apk-sync/deploy/stage/assets/theme-v2.css /opt/tv-apk-sync/deploy/stage/assets/theme-v3.css'
 # 容器
-python3 /home/agent/.hermes/workspace/rssh.py 'docker exec tv-apk-sync md5sum /opt/tv-apk-sync/index.html /opt/tv-apk-sync/assets/theme-v2.css /opt/tv-apk-sync/assets/theme-v3.css'
+python3 ~/workspace/rssh.py 'docker exec tv-apk-sync md5sum /opt/tv-apk-sync/index.html /opt/tv-apk-sync/assets/theme-v2.css /opt/tv-apk-sync/assets/theme-v3.css'
 # 线上 HTTP（状态码 + 体积 + md5）
-curl -s -o /dev/null -w '%{http_code} %{size_download}\n' http://10.10.0.8:8088/
-curl -s -o /dev/null -w '%{http_code} %{size_download}\n' http://10.10.0.8:8088/assets/theme-v2.css http://10.10.0.8:8088/assets/theme-v3.css
-curl -s http://10.10.0.8:8088/ | md5sum
+curl -s -o /dev/null -w '%{http_code} %{size_download}\n' http://192.168.1.10:8088/
+curl -s -o /dev/null -w '%{http_code} %{size_download}\n' http://192.168.1.10:8088/assets/theme-v2.css http://192.168.1.10:8088/assets/theme-v3.css
+curl -s http://192.168.1.10:8088/ | md5sum
 ```
 
 通过标准：三处 index.html md5 相同；两处 css md5 相同；HTTP 三个 200 且体积与本地文件字节数一致（`theme-v2.css` 15478、`theme-v3.css` 7561，2026-12-02 实测）。
@@ -349,7 +349,7 @@ curl -s http://10.10.0.8:8088/ | md5sum
 
 ```bash
 # 1) 一键回滚（移除 index.html/assets/app.py 三个只读挂载，回镜像内置版本）
-/home/agent/.hermes/workspace/projects/tv-apk-sync/docs/deploy/deploy.sh --rollback --host 10.10.0.8
+~/workspace/projects/tv-apk-sync/docs/deploy/deploy.sh --rollback --host 192.168.1.10
 
 # 2) 等价手工命令（deploy-channel.md §7 已给）
 docker stop tv-apk-sync && docker rm tv-apk-sync && \
@@ -358,22 +358,22 @@ docker run -d --name tv-apk-sync --restart unless-stopped -p 8088:8080 \
   --log-opt max-size=10m --log-opt max-file=3 tv-apk-sync:local
 
 # 3) 回滚到某个历史版本（备份目录取 stamp 文件，走 --src 重新部署）
-./deploy.sh --src /opt/tv-apk-sync/deploy/backups/index.html.20261202-013707 --host 10.10.0.8
+./deploy.sh --src /opt/tv-apk-sync/deploy/backups/index.html.20261202-013707 --host 192.168.1.10
 ```
 
 验证点：
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://10.10.0.8:8088/                 # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://192.168.1.10:8088/                 # 200
 docker inspect tv-apk-sync --format '{{range .HostConfig.Binds}}{{println .}}{{end}}'  # 只剩 /opt/tv-apk-sync/data:/data
 docker exec tv-apk-sync md5sum /opt/tv-apk-sync/index.html                     # 镜像内置 f355224a1f38c80f0f1580d2ab21c02f
-for p in config devices log cache; do curl -s -o /dev/null -w "$p %{http_code}\n" http://10.10.0.8:8088/api/$p; done  # 全 200
+for p in config devices log cache; do curl -s -o /dev/null -w "$p %{http_code}\n" http://192.168.1.10:8088/api/$p; done  # 全 200
 ```
 
 注意：回滚到镜像内置版本后 `/assets/*` 必然 404（镜像无该路由、无 css），这是预期，不是故障。
 
 ### 9.6 本次核对记录（2026-12-02 02:21–02:30 CST，只读）
 
-执行方式：本地 `md5sum` / `curl`；远程一律 `python3 /home/agent/.hermes/workspace/rssh.py '<只读命令>'`。未修改任何生产文件，未部署、未重启、未 recreate。
+执行方式：本地 `md5sum` / `curl`；远程一律 `python3 ~/workspace/rssh.py '<只读命令>'`。未修改任何生产文件，未部署、未重启、未 recreate。
 
 #### 9.6.1 三元 md5 对照表
 
@@ -402,11 +402,11 @@ $ rssh 'md5sum /opt/tv-apk-sync/deploy/stage/index.html /opt/tv-apk-sync/deploy/
 4f5166cd281ef5a6bff156a1af229acc  /opt/tv-apk-sync/deploy/stage/assets/theme-v2.css
 915f41b51b64669c06cb3756376060c7  /opt/tv-apk-sync/deploy/stage/assets/theme-v3.css
 
-$ curl -s http://10.10.0.8:8088/ | md5sum
+$ curl -s http://192.168.1.10:8088/ | md5sum
 22cea57ca81f88bf0e01b06267961f0b  -
-$ curl -s http://10.10.0.8:8088/assets/theme-v2.css | md5sum
+$ curl -s http://192.168.1.10:8088/assets/theme-v2.css | md5sum
 4f5166cd281ef5a6bff156a1af229acc  -
-$ curl -s http://10.10.0.8:8088/assets/theme-v3.css | md5sum
+$ curl -s http://192.168.1.10:8088/assets/theme-v3.css | md5sum
 915f41b51b64669c06cb3756376060c7  -
 ```
 
@@ -414,13 +414,13 @@ $ curl -s http://10.10.0.8:8088/assets/theme-v3.css | md5sum
 
 ```
 $ curl -s -o /dev/null -w 'root: %{http_code} %{size_download}
-' http://10.10.0.8:8088/
+' http://192.168.1.10:8088/
 root: 200 51963
 $ curl -s -o /dev/null -w 'v2: %{http_code} %{size_download}
-' http://10.10.0.8:8088/assets/theme-v2.css
+' http://192.168.1.10:8088/assets/theme-v2.css
 v2: 200 15478
 $ curl -s -o /dev/null -w 'v3: %{http_code} %{size_download}
-' http://10.10.0.8:8088/assets/theme-v3.css
+' http://192.168.1.10:8088/assets/theme-v3.css
 v3: 200 7561
 ```
 

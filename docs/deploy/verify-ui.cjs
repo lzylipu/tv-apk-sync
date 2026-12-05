@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 /**
  * tv-apk-sync 界面验收（当前液态玻璃结构）
- * 用法：BASE_URL=http://10.10.0.8:8088/ node docs/deploy/verify-ui.cjs
+ * 用法：BASE_URL=http://192.168.1.10:8088/ node docs/deploy/verify-ui.cjs
  * 覆盖：桌面两框等顶等底 / 移动端透镜贴合选中项 / 移动端零过渡与无点击高亮 / 明暗图标对应当前主题
  */
-const { chromium } = require('/home/agent/.hermes/workspace/node_modules/playwright');
+const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 
-const BASE = process.env.BASE_URL || 'http://10.10.0.8:8088/';
-const CHROME = process.env.CHROMIUM_PATH || '/home/agent/.hermes/home/.agent-browser/browsers/chrome-150.0.7871.24/chrome';
+const BASE = process.env.BASE_URL || 'http://192.168.1.10:8088/';
+// 可选：指定本机 Chromium，留空则用 Playwright 自带的浏览器
+// Optional: point at a local Chromium; empty means Playwright's bundled browser
+const CHROME = process.env.CHROMIUM_PATH || '';
 const SHOTS = path.join(__dirname, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -22,7 +24,11 @@ function check(name, ok, detail) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
+  const browser = await chromium.launch({
+    ...(CHROME ? { executablePath: CHROME } : {}),
+    headless: true,
+    args: ['--no-sandbox'],
+  });
 
   // ── 桌面 ────────────────────────────────────────────────
   for (const theme of ['light', 'dark']) {

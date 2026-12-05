@@ -42,7 +42,7 @@ class LogicTests(unittest.TestCase):
 
     def test_yaml_roundtrip_keeps_devices_and_apps(self):
         data = {
-            "devices": [{"name": "电视", "ip": "10.10.0.14", "port": 5555}],
+            "devices": [{"name": "电视", "ip": "192.168.1.14", "port": 5555}],
             "apps": [{"name": "示例", "source": "https://github.com/owner/app"}],
             "notify": {"feishu": "", "pushplus": "token", "bark": ""},
             "pull_hours": 24,

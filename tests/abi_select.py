@@ -42,14 +42,14 @@ class PickTests(unittest.TestCase):
 
     def test_notify_line_has_ip_version_and_status(self):
         # 成功行格式: 设备名 IP｜软件名 X→Y 成功
-        notify_ok = {"电视": ["电视 10.10.0.14｜小盒子 1.1→1.2 成功"]}
+        notify_ok = {"电视": ["电视 192.168.1.14｜小盒子 1.1→1.2 成功"]}
         ok_text = "\n".join(item for items in notify_ok.values() for item in items)
-        self.assertIn("10.10.0.14", ok_text)
+        self.assertIn("192.168.1.14", ok_text)
         self.assertIn("小盒子", ok_text)
         self.assertIn("1.1→1.2", ok_text)
         self.assertIn("成功", ok_text)
         # 失败行格式: 设备名 IP｜软件名 X→Y 失败：直白理由
-        notify_fail = {"电视": ["电视 10.10.0.14｜小盒子 1.1→1.2 失败：新包版本号比电视上已装的低"]}
+        notify_fail = {"电视": ["电视 192.168.1.14｜小盒子 1.1→1.2 失败：新包版本号比电视上已装的低"]}
         fail_text = "\n".join(item for items in notify_fail.values() for item in items)
         self.assertIn("失败：新包版本号比电视上已装的低", fail_text)
 
@@ -90,7 +90,7 @@ class PickTests(unittest.TestCase):
         saved_run = app.subprocess.run
         app.subprocess.run = lambda *a, **k: type("P", (), {"returncode": 0, "stdout": "List of devices attached\n", "stderr": ""})()
         try:
-            ok, msg = app.connect("10.10.0.14:5555")
+            ok, msg = app.connect("192.168.1.14:5555")
             self.assertFalse(ok)
             self.assertIn("ADB 无线调试", msg)
             self.assertNotIn("List of devices", msg)
@@ -100,9 +100,9 @@ class PickTests(unittest.TestCase):
     def test_skip_when_same_tag_already_installed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "config.yaml").write_text("devices:\n  - name: 电视\n    ip: 10.0.0.8\n    port: 5555\napps:\n  - name: 示例\n    source: owner/app\n", encoding="utf-8")
+            (root / "config.yaml").write_text("devices:\n  - name: 电视\n    ip: 192.168.1.10\n    port: 5555\napps:\n  - name: 示例\n    source: owner/app\n", encoding="utf-8")
             (root / "state.json").write_text(json.dumps({
-                "apps": {"10.0.0.8:5555|owner/app": {"tag": "v2", "installed": "2.0"}}
+                "apps": {"192.168.1.10:5555|owner/app": {"tag": "v2", "installed": "2.0"}}
             }), encoding="utf-8")
             app.DATA = root
             app.CONFIG = root / "config.yaml"

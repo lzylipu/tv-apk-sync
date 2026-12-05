@@ -1,13 +1,47 @@
+# ============================================================
+# TV APK Sync — 配置示例 / configuration example
+#
+# 这只是仓库里的样例，容器不读它。
+# 第一次启动会在挂载目录生成空的 config.yaml，
+# 之后在网页「设备 / 软件 / 通知」三个页面填写并保存即可。
+#
+# This file is an example only — the container never reads it.
+# A real config.yaml is generated in the mounted data directory
+# on first start and is edited from the web console.
+# ============================================================
+
+# 电视 / 投影仪列表。端口固定 5555，先用 `adb tcpip 5555` 固定住。
+# Devices. The port is fixed at 5555; pin it once with `adb tcpip 5555`.
 devices:
-  - name: 电视
-    ip: 10.10.0.20
-    port: 5555
+  - name: 电视                      # 页面上显示的名字 / display name
+    ip: 192.168.1.20                # 电视的局域网地址 / TV LAN address
+    port: 5555                      # ADB 网络调试端口 / ADB network-debug port
+    # mode: adb                     # adb（默认）| pair（尚未做无线调试配对）
+
+# 要跟踪的软件。source 支持三种写法：
+#   owner/repo                    跟踪 GitHub 发布线（按文件名骨架跟版本）
+#   https://github.com/owner/repo 同上
+#   https://.../app-release.apk   直链，只下这一个文件
+# Apps to track. `source` accepts owner/repo, a repo URL, or a direct .apk URL.
 apps:
-  - name: 示例
+  - name: 示例                                   # 页面上显示的名字 / display name
     source: https://github.com/owner/app/releases/download/v1.0.0/app-v1.0.0-armeabi-v7a-release.apk
+    # min_sdk: 21                                # 可选：低于该 Android API 的设备跳过
+
+# 通知渠道，填一个就够；都留空则只写页面日志。
+# Notification channels — fill one; all empty means page log only.
 notify:
-  feishu: ""
-  pushplus: ""
-  bark: ""
+  feishu: ""                        # 飞书机器人 webhook / Feishu bot webhook
+  pushplus: ""                      # PushPlus token
+  bark: ""                          # https://api.day.app/<your-key>
+
+# 查版本间隔（小时）/ version-check interval in hours
 pull_hours: 24
+
+# 设备检测间隔（分钟），状态刷新与安装都用它
+# Device-check interval in minutes; used for both status refresh and installs
 install_minutes: 10
+
+# 私有仓库才需要 GITHUB_TOKEN，走环境变量，不写进这个文件。
+# GITHUB_TOKEN is only needed for private repos and is passed as an env var,
+# never stored in this file.
