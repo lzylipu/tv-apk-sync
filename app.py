@@ -765,37 +765,6 @@ def screenshot(address):
     return local.read_bytes(), ""
 
 
-def pair_device(host, port, code):
-    """无线调试配对：电视上「无线调试 → 使用配对码配对设备」给出的端口和 6 位码。"""
-    host = (host or "").strip()
-    port = str(port or "").strip()
-    code = str(code or "").strip()
-    if not re.fullmatch(r"[0-9A-Za-z.\-]{3,64}", host):
-        return False, "电视 IP 填得不对"
-    if not port.isdigit() or not (1 <= int(port) <= 65535):
-        return False, "配对端口要填电视上显示的那个数字"
-    if not re.fullmatch(r"\d{6}", code):
-        return False, "配对码是电视上显示的 6 位数字"
-    ret, out = adb("pair", f"{host}:{port}", code, timeout=90)
-    low = (out or "").lower()
-    if "successfully paired" not in low:
-        tail = [line.strip() for line in (out or "").splitlines() if line.strip()]
-        reason = tail[-1] if tail else "配对失败"
-        if "failed to authenticate" in low or "wrong" in low:
-            reason = "配对码不对或已过期，回电视上重新看一眼那 6 位数字"
-        elif "protocol fault" in low or "couldn't read status" in low:
-            reason = "连不上这个配对端口：确认电视「无线调试 → 使用配对码配对设备」那屏还开着，端口就是它显示的那个"
-        elif "failed to connect" in low or "cannot connect" in low or "connection refused" in low:
-            reason = "连不上这个 IP / 端口：电视和这台机器要在同一局域网，配对窗口也不能关"
-        elif "no route" in low or "timed out" in low or "timeout" in low:
-            reason = "等电视回应超时：检查 IP 对不对、电视有没有断网"
-        return False, reason
-    ok, detail = connect(f"{host}:5555")
-    if ok:
-        return True, f"{host} 配对成功，已连上 5555"
-    return True, f"{host} 配对成功，但 5555 还没连上（把电视「无线调试」开关关掉再打开，或点重连）"
-
-
 def repair_connection(address):
     adb("disconnect", address, timeout=15)
     ok, detail = connect(address)
@@ -1719,11 +1688,6 @@ class Handler(BaseHTTPRequestHandler):
                     result = "失败：" + (action_reason(raw) or "退出码 " + str(code))
                 log(f"{device_label(address)} {act_names.get(action, action)} {package}：{result}")
                 self.send(200, result, "text/plain; charset=utf-8")
-            elif self.path == "/api/pair":
-                body = self.read_json()
-                ok, text = pair_device(body.get("ip", ""), body.get("port", ""), body.get("code", ""))
-                log(f"无线调试配对 {body.get('ip','')}:{'成功' if ok else '失败'} {text}")
-                self.send(200 if ok else 400, text, "text/plain; charset=utf-8")
             elif self.path == "/api/repair":
                 body = self.read_json()
                 address = body.get("address", "")

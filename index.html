@@ -44,16 +44,13 @@ main{padding:12px 16px 16px 4px}
 
 h2{margin:0 0 6px;font-size:18px}.hint{color:var(--muted);margin:0 0 16px}
 .row{display:grid;grid-template-columns:1fr 1.3fr .5fr auto;gap:8px;align-items:end;margin:0 0 8px}
-/* 设备行：第一列是接入方式，ADB 行「名称/IP/端口/删除」，无线调试行多出「配对码/配对并连接」。
-   列宽一律用 fr 比例，不固定 px（方式:名称:IP:端口 = 1:2:3:1），按钮用 auto 吃自然宽度。 */
-.dev-row{grid-template-columns:1fr 2fr 3fr 1fr auto}
-.dev-row[data-mode="pair"]{grid-template-columns:1fr 2fr 3fr 1fr 1fr auto auto}
+/* 设备行：名称 / IP / 端口 / 删除，和加「无线调试」之前完全一致。 */
+.dev-row{grid-template-columns:1fr 1.3fr .5fr auto}
 .dev-row>p,.dev-row>div{min-width:0;margin:0}
 .dev-row input,.dev-row select{width:100%;min-width:0}
-.dev-row .pairbtn{align-self:end;white-space:nowrap}
 /* 窗口太窄时硬塞一行会把名称/IP 压到几十像素：落成两列，IP 独占一行。 */
 @media(max-width:900px){
-  .dev-row,.dev-row[data-mode="pair"]{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+  .dev-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
   .dev-row .ipcell{grid-column:1/-1}
 }
 .app-row{grid-template-columns:1fr 3fr auto}
@@ -137,8 +134,8 @@ p+small{display:block;margin:6px 0 0;font-size:12px;line-height:1.4}
   .row button{align-self:end}
 .row button{width:100%}
 .app-row,.procrow{grid-template-columns:1fr}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}
-  /* 设备行在窄屏落成两列：方式+名称一行、IP 独占一行、端口/配对码一行、按钮各占一格 */
-  .dev-row,.dev-row[data-mode="pair"]{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+  /* 设备行在窄屏落成两列：名称一行、IP 独占一行、端口/按钮一行 */
+  .dev-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
   .dev-row .ipcell{grid-column:1/-1}}
 @media(max-width:760px){
   /* 整页自适应：不再撑满 100vh，避免底部多余空白 */
@@ -326,7 +323,7 @@ pre{background:rgba(5,8,14,.42)!important;border-color:rgba(255,255,255,.13)!imp
 <main>
   <section id="devices" class="pane on">
     <h2>设备</h2>
-    <p class="hint">填电视或投影仪的局域网 IP，端口默认 5555。Google TV、新款索尼这类设备要先选「无线调试」：电视上 设置 → 开发者选项 → 无线调试 → 使用配对码配对设备，把电视上显示的配对端口和 6 位配对码填进来，点「配对并连接」。老盒子只要开了 USB 调试，直接用 ADB 就行。</p>
+    <p class="hint">填电视或投影仪的局域网 IP。端口默认 5555。这里的内容不会被自动刷新清掉。</p>
     <div id="deviceList"></div>
     <button class="ghost" onclick="addDevice()">添加设备</button>
     <div class="actions"><button class="primary" onclick="save()">保存</button></div>
@@ -490,6 +487,8 @@ function show(id,btn){
   try{localStorage.setItem("tvPane",id)}catch(e){}
   if(id==="cache") loadCache();
   if(id==="log") refreshLog();
+  if(id==="proc" && document.getElementById("procDevice").value) loadProcesses();
+  if(id==="installed" && document.getElementById("appDevice").value && !packageRows.length) loadPackages(window.pkgKind||"user");
 }
 function restorePane(){
   let id="";
@@ -499,26 +498,12 @@ function restorePane(){
   if(btn) show(id,btn);
 }
 function field(obj,key,ph){return `<input data-k="${key}" value="${esc(obj[key]??"")}"${ph?` placeholder="${attr(ph)}"`:""}>`}
-// 一行 = 一台设备。第一列选接入方式：
-//   ADB      → 名称 / IP / 端口 / 删除
-//   无线调试 → 名称 / IP / 配对端口 / 配对码 / 配对并连接 / 删除
-// 配对端口和配对码是电视上现显示的临时值，不进配置：配对成功后后端连的是 ip:5555，
-// 所以 collect() 对 pair 行固定存 5555，配对成功后再把这一行转回 ADB。
+// 一行 = 一台设备：名称 / IP / 端口 / 删除。接入方式只保留 ADB。
 function deviceRow(d,i){
-  const mode=d.mode==="pair"?"pair":"adb";
-  const pair=mode==="pair";
-  const sel=`<select data-k="mode" onchange="setMode(${i},this.value)">`
-    +`<option value="adb"${pair?"":" selected"}>ADB</option>`
-    +`<option value="pair"${pair?" selected":""}>无线调试</option></select>`;
-  return `<div class="row dev-row" data-mode="${mode}">`
-    +`<p><label>方式</label>${sel}</p>`
+  return `<div class="row dev-row">`
     +`<p><label>名称</label>${field(d,"name")}</p>`
     +`<p class="ipcell"><label>IP</label>${field(d,"ip","192.168.1.20")}</p>`
-    +(pair
-      ?`<p><label>配对端口</label><input class="pairport" inputmode="numeric" placeholder="电视显示的数字"></p>`
-       +`<p><label>配对码</label><input class="paircode" inputmode="numeric" placeholder="6 位数字"></p>`
-       +`<button class="ghost pairbtn" onclick="pairRow(this,${i})">配对并连接</button>`
-      :`<p><label>端口</label>${field(d,"port")}</p>`)
+    +`<p><label>端口</label>${field(d,"port")}</p>`
     +`<button class="bad" onclick="removeDevice(${i})">删除</button>`
     +`</div>`;
 }
@@ -532,8 +517,6 @@ function collect(){
   cfg.devices=rows.map(row=>{
     const o={};
     [...row.querySelectorAll("[data-k]")].forEach(el=>o[el.dataset.k]=el.value);
-    // pair 行的「配对端口」是电视现显示的临时端口，不能存成设备端口
-    if(o.mode==="pair") o.port=5555;
     return o;
   });
   const arows=[...document.querySelectorAll("#appList .row")];
@@ -546,8 +529,7 @@ function collect(){
   cfg.pull_hours=+pull.value||24;
   cfg.install_minutes=+install.value||10;
 }
-function addDevice(){collect();cfg.devices.push({name:"电视",ip:"",port:5555,mode:"adb"});paintForms()}
-function setMode(i,mode){collect();cfg.devices[i].mode=mode==="pair"?"pair":"adb";cfg.devices[i].port=5555;paintForms()}
+function addDevice(){collect();cfg.devices.push({name:"电视",ip:"",port:5555});paintForms()}
 function addApp(){collect();cfg.apps.push({name:"",source:""});paintForms()}
 function removeDevice(i){collect();cfg.devices.splice(i,1);paintForms()}
 function removeApp(i){collect();cfg.apps.splice(i,1);paintForms()}
@@ -653,21 +635,27 @@ async function loadOnce(){
   paintForms();
   loaded=true;
 }
+// 四个设备下拉统一重画：默认是「请选择设备」，不自动替用户选第一台。
+// 只有「原来选中的那台」还在列表里才保留；被删掉/改名了就回到空值，避免拿着旧地址发命令。
+function paintDeviceSelects(live){
+  const options=live.map(d=>{
+    const label=[d.name||d.ip,d.name&&d.ip&&d.name!==d.ip?`（${d.ip}）`:""].join("");
+    return `<option value="${esc(d.address)}">${esc(label)} ${d.online?"在线":"不在线"}</option>`;
+  }).join("");
+  ["shellDevice","appDevice","procDevice","cacheDevice"].forEach(id=>{
+    const box=document.getElementById(id);
+    if(!box) return;
+    const old=box.value;
+    box.innerHTML=`<option value="">请选择设备</option>`+options;
+    box.value=[...box.options].some(opt=>opt.value===old)?old:"";
+  });
+}
 async function refreshLive(){
   const box=document.getElementById("live");
   if(box && /正在读取|保存设备后/.test(box.textContent)) box.innerHTML='<p class="muted">正在检测设备在线状态…</p>';
   const live=await (await fetch("/api/devices")).json();
   window.liveDevices=live;
-  const sel=document.getElementById("shellDevice");
-  const prev=sel.value;
-  const options=live.map(d=>`<option value="${esc(d.address)}">${esc(d.name||d.ip)} ${d.online?"在线":"不在线"}</option>`).join("");
-  ["shellDevice","appDevice","procDevice","cacheDevice"].forEach(id=>{
-    const box=document.getElementById(id);
-    const old=box.value;
-    box.innerHTML=options;
-    if(old) box.value=old;
-  });
-  if(prev) sel.value=prev;
+  paintDeviceSelects(live);
   document.getElementById("live").innerHTML=live.map(deviceCard).join("")||'<p class="muted">保存设备后这里显示是否在线</p>';
 }
 async function refreshLog(){
@@ -682,8 +670,7 @@ async function manualRefresh(btn){
     if(!/^\[/.test(text)) throw text;
     const live=JSON.parse(text);
     window.liveDevices=live;
-    const options=live.map(d=>`<option value="${esc(d.address)}">${esc(d.name||d.ip)} ${d.online?"在线":"不在线"}</option>`).join("");
-    ["shellDevice","appDevice","procDevice","cacheDevice"].forEach(id=>{const box=document.getElementById(id); const oldv=box.value; box.innerHTML=options; if(oldv) box.value=oldv;});
+    paintDeviceSelects(live);
     document.getElementById("live").innerHTML=live.map(deviceCard).join("")||'<p class="muted">保存设备后这里显示是否在线</p>';
     const on=live.filter(d=>d.online).length;
     toast(`检测完成：${on} 在线 / ${live.length} 台`, true);
@@ -710,22 +697,6 @@ function deviceCard(d){
   ];
   return `<div class="card"><b>${esc(d.name||d.ip)}</b> <span class="ok">在线</span><div class="facts">${rows.map(item=>`<div><b>${esc(item[0])}</b><span>${esc(item[1]||"—")}</span></div>`).join("")}</div><div class="actions" style="margin-top:10px"><button class="ghost" onclick="shootDevice(this,'${attr(d.address)}')">截屏</button><button class="ghost" onclick="repairDevice(this,'${attr(d.address)}')">重连</button></div></div>`;
 }
-async function pairRow(btn,i){
-  const row=btn.closest(".dev-row");
-  const ip=(row.querySelector('[data-k="ip"]')||{}).value?.trim()||"";
-  const port=(row.querySelector(".pairport")||{}).value?.trim()||"";
-  const code=(row.querySelector(".paircode")||{}).value?.trim()||"";
-  if(!ip||!port||!code){toast("IP、配对端口、6 位配对码都要填");return}
-  const old=btn.textContent; btn.disabled=true; btn.textContent="配对中…";
-  try{
-    const res=await fetch("/api/pair",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ip,port,code})});
-    const text=await res.text();
-    toast(text, res.ok);
-    // 配对成功这台电视就变成普通 ADB 设备（后端连的是 ip:5555），这一行转回去
-    if(res.ok){ collect(); cfg.devices[i].mode="adb"; cfg.devices[i].port=5555; paintForms(); }
-  }catch(e){ toast("配对失败："+e,false); }
-  btn.disabled=false; btn.textContent=old;
-}
 async function repairDevice(btn,address){
   const old=btn.textContent; btn.disabled=true; btn.textContent="重连中…";
   try{
@@ -745,16 +716,31 @@ async function shootDevice(btn,address){
   }catch(e){ toast("截屏失败："+e,false); }
   btn.disabled=false; btn.textContent=old;
 }
-function currentAddress(){return document.getElementById("appDevice").value || document.getElementById("shellDevice").value}
+// 取「当前页面自己的」设备下拉，不再让 appDevice 抢所有页面的选择。
+// 之前写的是 appDevice.value || shellDevice.value，命令行页选投影仪，实际发给电视。
+function currentAddress(){
+  const map={installed:"appDevice",proc:"procDevice",shell:"shellDevice",cache:"cacheDevice"};
+  const pane=document.querySelector(".pane.on");
+  const id=map[pane?pane.id:""]||"shellDevice";
+  const box=document.getElementById(id);
+  return box?box.value:"";
+}
+function requireAddress(){
+  const address=currentAddress();
+  if(!address) toast("先在页面上面的下拉里选一台设备", false);
+  return address;
+}
 let packageRows=[];
 let processRows=[];
 let packageOffline=false;
 let processOffline=false;
 async function appAction(action, pkg){
   const names={uninstall:"卸载",cache:"清缓存",clear:"清除数据",disable:"停用",enable:"启用",stop:"强停"};
+  const address=requireAddress();
+  if(!address) return;
   if((action==="uninstall"||action==="clear"||action==="disable") && !confirm(`确定${names[action]} ${pkg}？`)) return;
   toast("正在"+names[action]+"…", true);
-  const res=await fetch("/api/app-action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address:currentAddress(),package:pkg,action})});
+  const res=await fetch("/api/app-action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address,package:pkg,action})});
   const text=await res.text();
   toast(names[action]+"： "+text, res.ok && !/fail|error|失败/i.test(text));
   if(action==="uninstall" && res.ok) loadPackages(window.pkgKind||"user");
@@ -767,8 +753,8 @@ function renderPackages(){
 }
 async function loadPackages(kind){
   window.pkgKind=kind;
-  const address=currentAddress();
-  if(!address){toast("没有设备");return}
+  const address=document.getElementById("appDevice").value;
+  if(!address){toast("先选一台设备",false);packageRows=[];packageOffline=false;renderPackages();return}
   const list=document.getElementById("pkgList");
   list.innerHTML='<p class="muted">正在读取…</p>';
   // 先秒出：只取包名+版本，不等应用名
@@ -794,8 +780,8 @@ function renderProcesses(){
   document.getElementById("procBox").innerHTML=rows.map(r=>`<div class="procrow"><span class="mem">${(r.rss/1024).toFixed(1)} MB</span><span class="muted">${esc(r.pid)}</span><span class="procname">${esc(r.label||r.name)}</span><span class="procpkg">${esc(r.label?r.name:"")}</span><button class="bad" data-kill="${attr(r.pid)}" data-name="${attr(r.name)}">停止</button></div>`).join("")||'<p class="muted">没有匹配的进程</p>';
 }
 async function loadProcesses(){
-  const address=document.getElementById("procDevice").value||currentAddress();
-  if(!address){toast("没有设备");return}
+  const address=document.getElementById("procDevice").value;
+  if(!address){toast("先选一台设备",false);processRows=[];processOffline=false;renderProcesses();return}
   document.getElementById("procBox").innerHTML='<p class="muted">正在读取…</p>';
   const data=await (await fetch("/api/processes?address="+encodeURIComponent(address))).json();
   processOffline=!!data.offline;
@@ -803,9 +789,11 @@ async function loadProcesses(){
   renderProcesses();
 }
 async function killProc(pid,name){
+  const address=document.getElementById("procDevice").value;
+  if(!address){toast("先选一台设备",false);return}
   if(!confirm(`停止 ${name}？`)) return;
   toast("正在停止…", true);
-  const res=await fetch("/api/kill",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address:document.getElementById("procDevice").value||currentAddress(),pid,name})});
+  const res=await fetch("/api/kill",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address,pid,name})});
   const text=await res.text();
   toast("停止： "+text, res.ok && !/fail|error|失败/i.test(text));
   if(res.ok) loadProcesses();
@@ -847,24 +835,43 @@ async function loadCache(){
 }
 async function cacheAction(action,id){
   if(action==="delete" && !confirm("只删缓存里的这个包？")) return;
+  const address=document.getElementById("cacheDevice").value;
+  if(action==="push" && !address){toast("先选一台设备再推送",false);return}
   const names={push:"推送",delete:"删除"};
   toast("正在"+(names[action]||"处理")+"…", true);
-  const res=await fetch("/api/cache-action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,id,address:document.getElementById("cacheDevice").value})});
+  const res=await fetch("/api/cache-action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,id,address})});
   const text=await res.text();
   toast((names[action]||"操作")+"： "+text, res.ok && !/fail|error|失败/i.test(text));
   if(action==="delete" && res.ok) loadCache();
 }
-function quickCmd(tpl){
+async function quickCmd(tpl){
   const isReboot=tpl==='reboot';
   if(isReboot && !confirm('确定重启这台设备？')) return;
   shellCmd.value = isReboot ? 'reboot' : tpl;
-  runShell();
+  const ok=await runShell();
+  if(ok && isReboot){
+    toast("重启命令已发送，设备会断开约 30 秒，之后自动重连", true);
+    setTimeout(refreshLive, 35000);
+  }
 }
 async function runShell(){
-  const address=currentAddress();
+  const address=requireAddress();
+  if(!address) return false;
   const command=shellCmd.value.trim();
-  const res=await fetch("/api/shell",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address,command})});
-  document.getElementById("shellOut").textContent=await res.text();
+  if(!command){toast("先填要执行的命令",false);return false}
+  const out=document.getElementById("shellOut");
+  out.textContent="执行中…";
+  try{
+    const res=await fetch("/api/shell",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address,command})});
+    const text=await res.text();
+    out.textContent=text||(res.ok?"成功":"没有返回");
+    if(!res.ok) toast("执行失败："+text, false);
+    return res.ok;
+  }catch(e){
+    out.textContent="执行失败："+e;
+    toast("执行失败："+e,false);
+    return false;
+  }
 }
 async function testNotify(){await save();toast(await (await fetch("/api/notify-test",{method:"POST"})).text())}
 async function pullNow(){
@@ -887,6 +894,18 @@ async function pullNow(){
     refreshLive();
   },1500);
 }
+// 切设备就重载对应列表，别把上一台的数据留在下面。
+document.getElementById("appDevice").addEventListener("change",()=>{
+  packageRows=[]; packageOffline=false; renderPackages();
+  if(document.getElementById("appDevice").value) loadPackages(window.pkgKind||"user");
+});
+document.getElementById("procDevice").addEventListener("change",()=>{
+  processRows=[]; processOffline=false; renderProcesses();
+  if(document.getElementById("procDevice").value) loadProcesses();
+});
+document.getElementById("shellDevice").addEventListener("change",()=>{
+  document.getElementById("shellOut").textContent="还没有结果";
+});
 restorePane();
 loadOnce().then(refreshLog);
 refreshLive();
