@@ -48,10 +48,9 @@ h2{margin:0 0 6px;font-size:18px}.hint{color:var(--muted);margin:0 0 16px}
 .dev-row{grid-template-columns:1fr 1.3fr .5fr auto}
 .dev-row>p,.dev-row>div{min-width:0;margin:0}
 .dev-row input,.dev-row select{width:100%;min-width:0}
-/* 窗口太窄时硬塞一行会把名称/IP 压到几十像素：落成两列，IP 独占一行。 */
+/* 窗口太窄时硬塞一行会把名称/IP 压到几十像素：落成 2×2 —— 名称|IP 一行，端口|删除 一行。 */
 @media(max-width:900px){
   .dev-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
-  .dev-row .ipcell{grid-column:1/-1}
 }
 .app-row{grid-template-columns:1fr 3fr auto}
 label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
@@ -134,9 +133,8 @@ p+small{display:block;margin:6px 0 0;font-size:12px;line-height:1.4}
   .row button{align-self:end}
 .row button{width:100%}
 .app-row,.procrow{grid-template-columns:1fr}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}
-  /* 设备行在窄屏落成两列：名称一行、IP 独占一行、端口/按钮一行 */
-  .dev-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
-  .dev-row .ipcell{grid-column:1/-1}}
+  /* 设备行在窄屏落成 2×2：名称|IP 一行，端口|删除 一行（删除按钮跟端口同排） */
+  .dev-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}}
 @media(max-width:760px){
   /* 整页自适应：不再撑满 100vh，避免底部多余空白 */
   .shell{min-height:0}
