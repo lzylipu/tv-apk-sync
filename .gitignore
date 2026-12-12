@@ -33,3 +33,5 @@ docs/acceptance/
 docs/acceptance-final/
 docs/audit/
 docs/deploy/shots/
+
+.snapshots/
