@@ -25,12 +25,11 @@ The left side is navigation. Devices, sources, and notices are saved first. Cach
 - 📦 填 GitHub 仓库，或一条 APK 直链。不用先填包名
 - 🗂️ 安装包认 `.apk` / `.xapk` / `.apks` / `.apkm`：分包装自动拆开，按 base 优先 `install-multiple`，包里的 `.obb` 自动推到 `/sdcard/Android/obb/<包名>/`
 - 🧬 装前预检 CPU 架构：32 位盒子装 64 位包会直接拦下并说明，不发安装命令；读不出结构时放行交给电视判断
-- 📱 无线调试配对：Google TV、新款索尼这类必须先配对的设备，选「无线调试」填配对端口和 6 位配对码，配对成功后自动转成普通 ADB 设备
 - 📸 设备在线时可一键截屏，图片存服务端、只留最近 20 张
 - 🔌 设备掉线可一键重连，不用等下一轮
 - 🔁 GitHub 直链会记住文件名骨架。`1.8.1` 后面变成 `1.8.2`、`1.9.1`，仍认同一条发布线
 - 🧠 下载后用 `aapt` 读安卓包名和版本，再和电视上的版本比
-- 🌐 GitHub 查版本/下载内置 gh-proxy 等免费代理自动回退，公开仓库免 token，不再被 403 限流卡住
+- 🌐 直连 GitHub 官方接口查版本/下载，不再依赖第三方加速代理；响应被中途掐断会自动重试。在「通知」页填 GitHub Token（或设环境变量 `GITHUB_TOKEN`）额度更高，不被限流
 - 🎯 `apps[].min_sdk` 可选：低于指定安卓版本的设备自动跳过，不装
 - 💬 点「现在拉一次包」直接返回本轮结果：下了几个包、有没有更新、有没有装成功/失败，不再没反应
 - ⏰ 查版本默认 24 小时一次。设备开着时，短间隔只负责安装已经下好的包
@@ -46,8 +45,6 @@ The left side is navigation. Devices, sources, and notices are saved first. Cach
 ### 前置条件 / Prerequisites
 
 电视或投影仪打开开发者选项、USB 调试、网络调试，端口固定 `5555`。跑容器的设备和电视在同一个局域网。
-
-Google TV、新款索尼这类设备必须先做一次「无线调试」配对：电视上 设置 → 开发者选项 → 无线调试 → 使用配对码配对设备，把电视上显示的配对端口和 6 位配对码填进设备页那一行的「无线调试」，点「配对并连接」，成功后这一行自动变成 ADB 设备。
 
 Android 11 及以上的无线调试端口会变。要固定 5555，先连上后执行一次：
 
@@ -120,7 +117,6 @@ compose 里已经写了同样的端口 `8088:8080` 和目录 `./data:/data`。�
 | 字段 | 作用 |
 |---|---|
 | `devices[].ip` / `port` | 电视地址，端口默认 5555 |
-| `devices[].mode` | `adb`（默认，直接连 5555）或 `pair`（这一行还没做无线调试配对） |
 | `apps[].name` | 页面上显示的名称 |
 | `apps[].source` | `用户名/仓库`、仓库网址，或以 `.apk` 结尾的直链 |
 | `apps[].min_sdk` | 可选。低于这个安卓版本的设备不装（安卓版本号，如 21 = Android 5.0） |
@@ -129,17 +125,17 @@ compose 里已经写了同样的端口 `8088:8080` 和目录 `./data:/data`。�
 | `notify.bark` | Bark 地址，形如 `https://api.day.app/你的key` |
 | `pull_hours` | 查版本间隔，默认 24 小时 |
 | `install_minutes` | 设备检测间隔，通知页配置，状态刷新和安装都用这个值 |
-| `GITHUB_TOKEN` | 只有私有仓库需要，环境变量，不写进网页 |
+| `notify.github_token` | GitHub Token，通知页填写；也可以用环境变量 `GITHUB_TOKEN`，环境变量优先级低 |
 
 GitHub 发布页直链会按文件名骨架跟踪新版本。不是 GitHub 发布页的直链，只下载你填的那一个文件。
 
 ## 🧪 测试 / Testing
 
 ```bash
-python3 -m unittest tests.abi_select tests.config_cache tests.install_packages -v
+python3 -m unittest tests.abi_select tests.config_cache tests.install_packages tests.network_retry -v
 ```
 
-`tests/install_packages.py` 用替身 adb/aapt 覆盖分包装拆解与缓存、ABI 预检、`install-multiple` 参数顺序、obb 推送、签名冲突重装、配对三种错误、截屏双路径和路径穿越拦截。
+`tests/install_packages.py` 用替身 adb/aapt 覆盖分包装拆解与缓存、ABI 预检、`install-multiple` 参数顺序、obb 推送、签名冲突重装、截屏双路径和路径穿越拦截；`tests/network_retry.py` 覆盖查版本/下载被中途掐断（IncompleteRead）后的自动重试。
 
 ## 📁 项目结构 / Project Structure
 
@@ -158,7 +154,8 @@ tv-apk-sync/
 ├── tests/
 │   ├── abi_select.py
 │   ├── config_cache.py
-│   └── install_packages.py
+│   ├── install_packages.py
+│   └── network_retry.py
 └── .github/workflows/docker-publish.yml
 ```
 
@@ -169,8 +166,9 @@ tv-apk-sync/
 | 设备不在线 | 电视没开，或 5555 没开。IP 变了就在路由器里做绑定 |
 | 签名不一致 | 不自动卸载。要换签名，先在电视上手动卸一次 |
 | 直链没有更新 | 新文件名和原来的骨架不同，或新版本排在仓库最近 30 条发布之外 |
-| 查版本报 403 | GitHub 未认证有 60 次/小时限流。已内置 gh-proxy 等代理自动回退，公开仓库无需 token。若仍频繁，降低 `pull_hours` 或检查本机出口 IP 是否被共享超限 |
-| 私有仓库失败 | compose 里加 `GITHUB_TOKEN` |
+| 查版本报 403 | GitHub 未认证有 60 次/小时限流。在「通知」页填 GitHub Token 或给容器设 `GITHUB_TOKEN`，额度更高；仍频繁就降低 `pull_hours` 或检查出口 IP 是否被共享超限 |
+| 查版本/下载提示响应被中断 | 出口网络抖动（代理/旁路把连接掐断）。已自动重试 3 次，仍失败就检查容器出口线路 |
+| 私有仓库失败 | compose 里加 `GITHUB_TOKEN`，或在通知页填 GitHub Token |
 | 拉包没反应 | 打开网页日志看结果。全是最新版时点「现在拉一次包」会提示「本轮没有需要更新的软件」，这是正常，不是失败 |
 
 ## 🤝 贡献 / Contributing

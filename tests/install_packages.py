@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""分包装安装 / 无线调试配对 / 截屏 的离线测试。
+"""分包装安装 / 截屏 的离线测试。
 
 不连电视、不需要 adb 与 aapt：命令序列和判定逻辑都用替身验证。
 跑法：python3 -m unittest tests.install_packages
@@ -177,48 +177,6 @@ class PackageTests(unittest.TestCase):
         code, out = app.install_package("1.2.3.4:5555", self.dir / "note.txt")
         self.assertEqual(code, 1)
         self.assertIn("不支持", out)
-
-
-class PairTests(unittest.TestCase):
-    def setUp(self):
-        reset_app()
-
-    def tearDown(self):
-        reset_app()
-
-    def test_pair_success_then_connect(self):
-        def adb(*a, **k):
-            if a[0] == "pair":
-                return 0, "Successfully paired to 1.2.3.4:41234 [guid=adb-xxx]"
-            if a[0] == "devices":
-                return 0, "List of devices attached\n1.2.3.4:5555\tdevice\n"
-            return 0, "connected to 1.2.3.4:5555"
-
-        app.adb = adb
-        ok, text = app.pair_device("1.2.3.4", "41234", "123456")
-        self.assertTrue(ok)
-        self.assertIn("已连上 5555", text)
-
-    def test_pair_rejects_bad_port_and_code(self):
-        app.adb = lambda *a, **k: (0, "")
-        ok, text = app.pair_device("1.2.3.4", "41a34", "123456")
-        self.assertFalse(ok)
-        self.assertIn("端口", text)
-        ok, text = app.pair_device("1.2.3.4", "41234", "12")
-        self.assertFalse(ok)
-        self.assertIn("6 位", text)
-
-    def test_pair_wrong_code_is_human(self):
-        app.adb = lambda *a, **k: (1, "Failed to authenticate")
-        ok, text = app.pair_device("1.2.3.4", "41234", "000000")
-        self.assertFalse(ok)
-        self.assertIn("配对码", text)
-
-    def test_pair_unreachable_is_human(self):
-        app.adb = lambda *a, **k: (1, "error: protocol fault (couldn't read status message)")
-        ok, text = app.pair_device("1.2.3.4", "41234", "123456")
-        self.assertFalse(ok)
-        self.assertIn("配对端口", text)
 
 
 class ScreenshotTests(unittest.TestCase):

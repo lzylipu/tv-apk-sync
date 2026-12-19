@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Watch GitHub releases and install the matching APK onto Android TVs."""
 
+import http.client
 import json
 import os
 import re
@@ -149,8 +150,9 @@ def save_json(path, data):
 
 
 def github_token():
-    """用户在自己配置里填的 GitHub Token（只读通知设置里的这一项）。"""
-    return ((current_config().get("notify") or {}).get("github_token") or "").strip()
+    """GitHub Token：通知设置里填的优先，环境变量 GITHUB_TOKEN 兜底。"""
+    token = ((current_config().get("notify") or {}).get("github_token") or "").strip()
+    return token or os.environ.get("GITHUB_TOKEN", "").strip()
 
 
 def github_headers(accept="application/vnd.github+json"):
@@ -188,30 +190,71 @@ def readable_error(exc):
         return f"网络不通（{text}）"
     if isinstance(exc, TimeoutError):
         return "连 github.com 超时：网络太慢或不通"
+    if isinstance(exc, (http.client.IncompleteRead, http.client.RemoteDisconnected, ConnectionResetError)):
+        return "GitHub 响应传到一半被中断（出口网络抖动），自动重试后仍失败，稍后再试"
     return f"出了点问题：{exc}"
 
 
-def http_json(url):
-    """只请求传入的 GitHub 官方地址，不带任何第三方加速代理。"""
-    req = urllib.request.Request(url, headers=github_headers())
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+def http_json(url, attempts=3):
+    """只请求传入的 GitHub 官方地址，不带任何第三方加速代理。
+
+    出口抖动时连接会在响应中途被掐断（IncompleteRead），这里自动重试；
+    HTTPError（限流/404 等）不重试，直接抛给调用方分类。
+    """
+    last = None
+    for attempt in range(attempts):
+        req = urllib.request.Request(url, headers=github_headers())
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                body = resp.read()
+            return json.loads(body.decode("utf-8"))
+        except urllib.error.HTTPError:
+            raise
+        except (http.client.IncompleteRead, http.client.RemoteDisconnected,
+                ConnectionResetError, TimeoutError, urllib.error.URLError,
+                json.JSONDecodeError) as exc:
+            last = exc
+            if attempt + 1 < attempts:
+                time.sleep(1.5 * (attempt + 1))
+    assert last is not None
+    raise last
 
 
-def download(url, dest):
+def download(url, dest, attempts=3):
     dest.parent.mkdir(parents=True, exist_ok=True)
     parts = urllib.parse.urlsplit(url)
     url = urllib.parse.urlunsplit(parts._replace(path=urllib.parse.quote(urllib.parse.unquote(parts.path), safe="/%")))
     # 只走 GitHub 官方地址，不带任何第三方加速代理；release 直链用 token 头同样能省限流
-    req = urllib.request.Request(url, headers=github_headers("application/octet-stream"))
+    # 下载途中被掐断（IncompleteRead / 连接重置）同样重试，避免白下一半
+    last = None
     tmp = dest.with_name(dest.name + ".part")
-    try:
-        with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as handle:
-            shutil.copyfileobj(resp, handle)
-        tmp.replace(dest)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
+    for attempt in range(attempts):
+        req = urllib.request.Request(url, headers=github_headers("application/octet-stream"))
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as handle:
+                expected = int(resp.headers.get("Content-Length") or 0)
+                got = 0
+                while True:
+                    chunk = resp.read(1 << 20)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+                    got += len(chunk)
+                # 分块 read 遇到提前断开不会自己抛 IncompleteRead，必须按 Content-Length 核对
+                if expected and got != expected:
+                    raise http.client.IncompleteRead(b"", expected - got)
+            tmp.replace(dest)
+            return
+        except urllib.error.HTTPError:
+            tmp.unlink(missing_ok=True)
+            raise
+        except Exception as exc:
+            tmp.unlink(missing_ok=True)
+            last = exc
+            if attempt + 1 < attempts:
+                time.sleep(1.5 * (attempt + 1))
+    assert last is not None
+    raise last
 
 
 def adb(*args, timeout=60):
@@ -397,18 +440,6 @@ def cache_dest(source, tag, name):
     if github_repo(source):
         return CACHE / cache_key(source) / f"{tag}-{name}"
     return CACHE / cache_key(source) / name
-
-
-def notify(cfg, text):
-    url = (cfg.get("notify") or {}).get("url", "").strip()
-    if not url:
-        return
-    body = json.dumps({"title": "电视装包", "body": text}, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": UA})
-    try:
-        urllib.request.urlopen(req, timeout=15).read()
-    except Exception as exc:
-        log(f"通知失败 {exc}")
 
 
 def device_stats(address):

@@ -21,12 +21,11 @@ The navigation is on the left; the right side is one working page at a time. Dev
 - 📦 Give it a GitHub repository, or a single APK direct link — no package name needed up front
 - 🗂️ Packages: `.apk`, `.xapk`, `.apks`, `.apkm`. Split packages are unpacked automatically and installed with `install-multiple` (base first); a bundled `.obb` goes to `/sdcard/Android/obb/<package>/`
 - 🧬 ABI pre-flight: a 64-bit package on a 32-bit box is rejected with an explanation before any install command runs. If the archive cannot be read, it is allowed through and the TV decides
-- 📱 Wireless debugging pairing: Google TV and newer Sony units need a one-time pairing. Pick the wireless-debugging mode on that device row, enter the pairing port and the 6-digit code, and the row turns back into a plain ADB device
 - 📸 One-click screenshot of an online device, kept server-side (latest 20)
 - 🔌 One-click reconnect for a dropped device
 - 🔁 Release lines are tracked by filename shape, so `1.8.1 → 1.8.2 → 1.9.1` stays on the same line
 - 🧠 Package name and version are read from the downloaded APK with `aapt`, then compared against what is installed on the TV
-- 🌐 Version checks and downloads fall back across built-in free proxies, so public repositories need no token and no longer stall on 403 rate limits
+- 🌐 Version checks and downloads talk to GitHub directly, with no third-party proxy; a response cut off mid-transfer is retried automatically. Filling a GitHub token on the notify page (or setting `GITHUB_TOKEN`) raises the rate limit
 - 🎯 Optional `apps[].min_sdk`: devices below that Android version are skipped instead of failing an install
 - 💬「Pull once now」returns the result of that run: how many packages were fetched, whether anything was updated, what installed and what failed
 - ⏰ Version checks run every 24 h by default; while a device is on, the shorter device interval only installs packages already downloaded
@@ -42,8 +41,6 @@ The navigation is on the left; the right side is one working page at a time. Dev
 ### Prerequisites
 
 The TV needs developer options, USB debugging, and network debugging on port `5555`. The machine running Docker must be on the same LAN.
-
-Google TV and newer Sony units need a one-time wireless-debugging pairing first: on the TV go to Settings → Developer options → Wireless debugging → Pair device with pairing code, then enter the pairing port and the 6-digit code on that device row (wireless-debugging mode) and press pair-and-connect. The row turns into a plain ADB device once paired.
 
 On Android 11 and newer the wireless-debugging port changes. To pin it to `5555`, connect once and run:
 
@@ -116,7 +113,6 @@ Everything is editable in the web console. The file lives in the mounted directo
 | Field | Meaning |
 |---|---|
 | `devices[].ip` / `port` | TV address; port defaults to `5555` |
-| `devices[].mode` | `adb` (default, connects straight to 5555) or `pair` (this row has not done wireless pairing yet) |
 | `apps[].name` | Name shown on the page |
 | `apps[].source` | `owner/repo`, a GitHub URL, or a direct `.apk` URL |
 | `apps[].min_sdk` | Optional. Skip devices with an Android version below this (e.g. 21 = Android 5.0) |
@@ -125,17 +121,17 @@ Everything is editable in the web console. The file lives in the mounted directo
 | `notify.bark` | Bark address, e.g. `https://api.day.app/<your-key>` |
 | `pull_hours` | How often to look for a new version. Default 24 |
 | `install_minutes` | Device check interval from the notify page. Status refresh and installs both use it |
-| `GITHUB_TOKEN` | Private repositories only. Set it in the environment |
+| `notify.github_token` | GitHub token, set on the notify page; the `GITHUB_TOKEN` environment variable also works as a fallback |
 
 A GitHub release URL is tracked by filename shape, so `1.8.1` changing to `1.8.2` stays on the same line. A non-GitHub URL downloads that one file only.
 
 ## 🧪 Testing
 
 ```bash
-python3 -m unittest tests.abi_select tests.config_cache tests.install_packages -v
+python3 -m unittest tests.abi_select tests.config_cache tests.install_packages tests.network_retry -v
 ```
 
-`tests/install_packages.py` uses stand-in `adb` / `aapt` binaries to cover split-package unpacking and caching, the ABI pre-flight, `install-multiple` argument order, `.obb` push, reinstall on signature conflict, the three pairing error paths, both screenshot paths, and path-traversal rejection.
+`tests/install_packages.py` uses stand-in `adb` / `aapt` binaries to cover split-package unpacking and caching, the ABI pre-flight, `install-multiple` argument order, `.obb` push, reinstall on signature conflict, both screenshot paths, and path-traversal rejection; `tests/network_retry.py` covers automatic retries when a version check or download is cut off mid-transfer (IncompleteRead).
 
 ## 📁 Project Structure
 
@@ -154,7 +150,8 @@ tv-apk-sync/
 ├── tests/
 │   ├── abi_select.py
 │   ├── config_cache.py
-│   └── install_packages.py
+│   ├── install_packages.py
+│   └── network_retry.py
 └── .github/workflows/docker-publish.yml
 ```
 
@@ -165,8 +162,9 @@ tv-apk-sync/
 | Device offline | The TV is off, or port 5555 is closed. If the IP changed, pin it in your router's DHCP bindings |
 | Signature mismatch | Nothing is auto-uninstalled. To switch signatures, uninstall once on the TV by hand |
 | Direct link shows no update | The new filename shape differs from the original, or the new version sits outside the repository's latest 30 releases |
-| Version check returns 403 | Unauthenticated GitHub is limited to 60 requests/hour. Built-in proxies already fall back automatically and public repositories need no token. If it persists, raise `pull_hours` or check whether your egress IP is shared and over quota |
-| Private repository fails | Add `GITHUB_TOKEN` in compose |
+| Version check returns 403 | Unauthenticated GitHub is limited to 60 requests/hour. Fill a GitHub token on the notify page or set `GITHUB_TOKEN` on the container for a higher limit; if it persists, lower `pull_hours` or check whether your egress IP is shared and over quota |
+| Version check/download says the response was interrupted | The egress path dropped the connection (proxy/bypass). Three retries are built in; if it still fails, check the container's outbound route |
+| Private repository fails | Add `GITHUB_TOKEN` in compose, or fill the GitHub token on the notify page |
 | Pull does nothing | Open the page log. When everything is current,「Pull once now」reports nothing to update — that is normal, not a failure |
 
 ## 🤝 Contributing

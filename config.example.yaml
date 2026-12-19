@@ -16,7 +16,6 @@ devices:
   - name: 电视                      # 页面上显示的名字 / display name
     ip: 192.168.1.20                # 电视的局域网地址 / TV LAN address
     port: 5555                      # ADB 网络调试端口 / ADB network-debug port
-    # mode: adb                     # adb（默认）| pair（尚未做无线调试配对）
 
 # 要跟踪的软件。source 支持三种写法：
 #   owner/repo                    跟踪 GitHub 发布线（按文件名骨架跟版本）
@@ -34,6 +33,7 @@ notify:
   feishu: ""                        # 飞书机器人 webhook / Feishu bot webhook
   pushplus: ""                      # PushPlus token
   bark: ""                          # https://api.day.app/<your-key>
+  # github_token: ""                # GitHub Token（可选，通知页也能填；环境变量 GITHUB_TOKEN 兜底）
 
 # 查版本间隔（小时）/ version-check interval in hours
 pull_hours: 24
@@ -42,6 +42,7 @@ pull_hours: 24
 # Device-check interval in minutes; used for both status refresh and installs
 install_minutes: 10
 
-# 私有仓库才需要 GITHUB_TOKEN，走环境变量，不写进这个文件。
-# GITHUB_TOKEN is only needed for private repos and is passed as an env var,
-# never stored in this file.
+# GitHub Token 可选：在网页「通知」页填写，或给容器设环境变量 GITHUB_TOKEN。
+# 公开仓库不填也能用（60 次/小时限流）；私有仓库必须填。
+# Optional: set on the notify page, or pass GITHUB_TOKEN to the container.
+# Public repositories work without it (60 requests/hour); private ones require it.
