@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 import unittest
+import os
 import sys
+import tempfile
 from pathlib import Path
 
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="tvtest-config-")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app
 
@@ -113,6 +116,28 @@ class LogicTests(unittest.TestCase):
         releases = [{"tag_name": "v2", "assets": [{"name": "only-arm64-v8a.apk", "browser_download_url": "https://example/a", "size": 1}]}]
         group = app.choose_group(app.release_groups(releases)) or {"assets": []}
         self.assertEqual(group["assets"][0]["name"], "only-arm64-v8a.apk")
+
+    def test_masked_secrets_keep_saved_values(self):
+        before = {"notify": {"feishu": "old-feishu", "pushplus": "old-push", "bark": "old-bark", "github_token": "old-github"}}
+        incoming = {"notify": {field: app.MASK for field in app.SECRET_FIELDS}}
+        app.restore_masked_secrets(incoming, before)
+        self.assertEqual(incoming["notify"], before["notify"])
+
+    def test_secret_can_be_replaced_or_cleared(self):
+        before = {"notify": {"feishu": "old-feishu", "pushplus": "old-push", "bark": "old-bark", "github_token": "old-github"}}
+        incoming = {"notify": {"feishu": "new-feishu", "pushplus": "", "bark": app.MASK, "github_token": "new-github"}}
+        app.restore_masked_secrets(incoming, before)
+        self.assertEqual(incoming["notify"]["feishu"], "new-feishu")
+        self.assertEqual(incoming["notify"]["pushplus"], "")
+        self.assertEqual(incoming["notify"]["bark"], "old-bark")
+        self.assertEqual(incoming["notify"]["github_token"], "new-github")
+
+    def test_version_comparison_uses_numeric_segments(self):
+        self.assertTrue(app.version_gt("v1.10.0", "v1.9.9"))
+        self.assertFalse(app.version_gt("v1.8", "v1.8.0"))
+        self.assertTrue(app.version_ge("v1.8", "v1.8.0"))
+        self.assertTrue(app.version_ge("tv_v1.8.1", "tv_v1.8.0"))
+        self.assertFalse(app.version_ge("v2.0-beta", "v2.0.1"))
 
 
 if __name__ == "__main__":

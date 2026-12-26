@@ -142,6 +142,16 @@ def current_config():
     return data
 
 
+def restore_masked_secrets(incoming, before):
+    """面板回传星号时沿用原密钥；明确填写新值或留空时按用户输入保存。"""
+    incoming_notify = incoming.setdefault("notify", {})
+    before_notify = before.get("notify") or {}
+    for field in SECRET_FIELDS:
+        if incoming_notify.get(field) == MASK:
+            incoming_notify[field] = before_notify.get(field) or ""
+    incoming_notify.setdefault("github_token", "")
+
+
 def save_config(data):
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mktemp(prefix="config.yaml.", suffix=".tmp", dir=str(CONFIG.parent)))
@@ -1715,12 +1725,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/config":
                 incoming = self.read_json()
                 before = current_config()
-                incoming_notify = incoming.setdefault("notify", {})
-                before_notify = before.get("notify") or {}
-                for field in SECRET_FIELDS:
-                    if incoming_notify.get(field) == MASK:
-                        incoming_notify[field] = before_notify.get(field) or ""
-                incoming_notify.setdefault("github_token", "")
+                restore_masked_secrets(incoming, before)
                 kept_devices = []
                 for device in incoming.get("devices") or []:
                     ip = str(device.get("ip") or "").strip()
