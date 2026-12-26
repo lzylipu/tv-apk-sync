@@ -35,6 +35,13 @@ DEFAULT = {
     "install_minutes": 10,
 }
 
+SECRET_FIELDS = ("feishu", "pushplus", "bark", "github_token")
+MASK = "********"
+MAX_UPLOAD_BYTES = 1 * 1024 * 1024 * 1024  # 单次上传上限 1GB
+RETRY_INTERVAL = 60  # 单次请求失败后重试的等待秒数
+PULL_INTERVAL = 10  # 连续拉取多个软件包之间的等待秒数
+CONNECT_TIMEOUT = 10  # adb connect 单次探测的超时秒数
+
 
 def log(line):
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -137,7 +144,7 @@ def current_config():
 
 def save_config(data):
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    tmp = CONFIG.with_suffix(".tmp")
+    tmp = Path(tempfile.mktemp(prefix="config.yaml.", suffix=".tmp", dir=str(CONFIG.parent)))
     tmp.write_text(dump_yaml(data), encoding="utf-8")
     tmp.replace(CONFIG)
 
@@ -192,6 +199,16 @@ def readable_error(exc):
         return "连 github.com 超时：网络太慢或不通"
     if isinstance(exc, (http.client.IncompleteRead, http.client.RemoteDisconnected, ConnectionResetError)):
         return "GitHub 响应传到一半被中断（出口网络抖动），自动重试后仍失败，稍后再试"
+    text = str(exc)
+    low = text.lower()
+    if "no space left" in low or "enospc" in low:
+        return "磁盘空间不足，装不下这个文件（清理后重试）"
+    if "permission denied" in low or "eacces" in low:
+        return "没有权限读写这个位置（检查目录权限）"
+    if "expecting value" in low or "jsondecodeerror" in low:
+        return "GitHub 返回的不是合法 JSON（可能是被限流或网络代理拦截了）"
+    if "broken pipe" in low or "connection reset" in low:
+        return "连接被重置（网络抖动），稍后再试"
     return f"出了点问题：{exc}"
 
 
@@ -215,7 +232,7 @@ def http_json(url, attempts=3):
                 json.JSONDecodeError) as exc:
             last = exc
             if attempt + 1 < attempts:
-                time.sleep(1.5 * (attempt + 1))
+                time.sleep(RETRY_INTERVAL)
     assert last is not None
     raise last
 
@@ -252,7 +269,7 @@ def download(url, dest, attempts=3):
             tmp.unlink(missing_ok=True)
             last = exc
             if attempt + 1 < attempts:
-                time.sleep(1.5 * (attempt + 1))
+                time.sleep(RETRY_INTERVAL)
     assert last is not None
     raise last
 
@@ -263,7 +280,7 @@ def adb(*args, timeout=60):
         out = (proc.stdout or "") + (proc.stderr or "")
         return proc.returncode, out.strip()
     except subprocess.TimeoutExpired:
-        return 124, f"adb timeout after {timeout}s"
+        return 124, f"adb 超时（{timeout} 秒）"
     except FileNotFoundError:
         return 127, "容器里没有 adb（检查是否装 android-tools-adb）"
     except Exception as exc:
@@ -271,7 +288,7 @@ def adb(*args, timeout=60):
 
 
 def connect(address):
-    adb("connect", address, timeout=20)
+    adb("connect", address, timeout=CONNECT_TIMEOUT)
     code, out = adb("devices", timeout=15)
     online = any(line.startswith(address) and "\tdevice" in line for line in out.splitlines())
     if online:
@@ -282,6 +299,20 @@ def connect(address):
 def prop(address, name):
     code, out = adb("-s", address, "shell", "getprop", name, timeout=20)
     return out.strip() if code == 0 else ""
+
+
+def props(address):
+    """一次 adb shell getprop 拿回全部属性本地解析，省掉逐个 getprop 的多次往返。"""
+    code, out = adb("-s", address, "shell", "getprop", timeout=20)
+    if code != 0:
+        return {}
+    result = {}
+    for line in out.splitlines():
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        result[key.strip().strip("[]")] = value.strip().strip("[]")
+    return result
 
 
 def soc_vendor(soc):
@@ -301,8 +332,6 @@ def soc_vendor(soc):
         return "Rockchip " + soc.upper()
     if "exynos" in low:
         return "Samsung Exynos"
-    if low.startswith("aml"):
-        return "Amlogic " + soc.upper()
     return soc.upper() if len(low) <= 8 else soc
 
 
@@ -344,32 +373,30 @@ def sdk_int(value):
     return int(match.group()) if match else 0
 
 
-def version_ge(a, b):
-    """a >= b 按数字分段比较版本号；非纯数字时退化为字符串相等比较。"""
-    if not a or not b:
-        return a == b
-    pa = [int(x) for x in re.findall(r"\d+", a)][:4]
-    pb = [int(x) for x in re.findall(r"\d+", b)][:4]
+def _version_parts(value):
+    """把版本号拆成数字段；没有数字段返回空列表。"""
+    return [int(x) for x in re.findall(r"\d+", value or "")]
+
+
+def _version_cmp(a, b):
+    """按数字段比较两个版本号，返回 -1 / 0 / 1。任一方没有数字段时退化为字符串比较。"""
+    pa, pb = _version_parts(a), _version_parts(b)
     if not pa or not pb:
-        return a == b
-    for x, y in zip(pa, pb):
-        if x != y:
-            return x > y
-    return len(pa) >= len(pb)
+        return (a > b) - (a < b)
+    width = max(len(pa), len(pb))
+    pa += [0] * (width - len(pa))
+    pb += [0] * (width - len(pb))
+    return (pa > pb) - (pa < pb)
+
+
+def version_ge(a, b):
+    """a >= b；1.8 与 1.8.0 视为相等。"""
+    return _version_cmp(a, b) >= 0
 
 
 def version_gt(a, b):
-    """a > b 按数字分段比较版本号；非纯数字时退化为字符串比较。"""
-    if not a or not b:
-        return bool(a) and not bool(b)
-    pa = [int(x) for x in re.findall(r"\d+", a)][:4]
-    pb = [int(x) for x in re.findall(r"\d+", b)][:4]
-    if not pa or not pb:
-        return a > b
-    for x, y in zip(pa, pb):
-        if x != y:
-            return x > y
-    return len(pa) > len(pb)
+    """a > b；1.8 与 1.8.0 视为相等。"""
+    return _version_cmp(a, b) > 0
 
 
 def asset_score(name, family):
@@ -442,7 +469,15 @@ def cache_dest(source, tag, name):
     return CACHE / cache_key(source) / name
 
 
+_STATS_CACHE = {}
+STATS_TTL = 5  # 秒：页面短时间重复刷新时直接复用上次结果，避免反复打 adb
+
+
 def device_stats(address):
+    now = time.time()
+    cached = _STATS_CACHE.get(address)
+    if cached and now - cached[0] < STATS_TTL:
+        return dict(cached[1])
     stats = {}
     code, mem = adb("-s", address, "shell", "cat", "/proc/meminfo", timeout=15)
     if code == 0:
@@ -475,19 +510,22 @@ def device_stats(address):
     stats["serial"] = prop(address, "ro.serialno") or prop(address, "ro.boot.serialno")
     stats["build"] = prop(address, "ro.build.display.id")
     stats["patch"] = prop(address, "ro.build.version.security_patch")
-    return {key: value for key, value in stats.items() if value not in ("", None)}
+    result = {key: value for key, value in stats.items() if value not in ("", None)}
+    _STATS_CACHE[address] = (now, result)
+    return result
 
 
 def device_profile(address):
     ok, detail = connect(address)
     if not ok:
         return None, detail or "连不上"
-    soc = soc_vendor(prop(address, "ro.board.platform") or prop(address, "ro.hardware"))
-    abi = prop(address, "ro.product.cpu.abi")
-    abilist = prop(address, "ro.product.cpu.abilist")
-    sdk = sdk_int(prop(address, "ro.build.version.sdk"))
-    release = prop(address, "ro.build.version.release")
-    model = prop(address, "ro.product.model")
+    p = props(address)
+    soc = soc_vendor(p.get("ro.board.platform") or p.get("ro.hardware"))
+    abi = p.get("ro.product.cpu.abi") or ""
+    abilist = p.get("ro.product.cpu.abilist") or ""
+    sdk = sdk_int(p.get("ro.build.version.sdk") or "")
+    release = p.get("ro.build.version.release") or ""
+    model = p.get("ro.product.model") or ""
     family = abi_family(abi)
     if not family:
         return None, f"认不出 CPU：{abi or abilist or '空'}"
@@ -770,7 +808,7 @@ def adb_bytes(*args, timeout=60):
             return proc.returncode, b"", ((proc.stdout or b"") + (proc.stderr or b"")).decode("utf-8", "replace").strip()
         return 0, proc.stdout or b"", ""
     except subprocess.TimeoutExpired:
-        return 124, b"", f"adb timeout after {timeout}s"
+        return 124, b"", f"adb 超时（{timeout} 秒）"
     except Exception as exc:
         return 1, b"", f"adb 执行失败：{exc}"
 
@@ -1193,7 +1231,9 @@ def once(force=False):
     chosen_map = {}
     dl_count = 0
     if due:
-        for app in apps:
+        for idx, app in enumerate(apps):
+            if idx:
+                time.sleep(PULL_INTERVAL)
             source = source_of(app)
             label = app.get("name") or source
             if source.startswith("file:"):
@@ -1288,7 +1328,46 @@ def once(force=False):
         return "本轮没有需要更新的软件"
 
     # 第④步：只对需要安装的软件，连接设备对比实装版本。
+    # 先把所有设备并行探测一遍（冷却期内跳过），避免多台离线设备串行等待。
     profiles = {}
+
+    def _probe_device(device):
+        address = device_address(device)
+        name = device.get("name", address)
+        if not address.split(":")[0]:
+            return device, name, None, "skip"
+        last_fail = offline.get(address)
+        if last_fail:
+            try:
+                if (now - datetime.fromisoformat(last_fail)).total_seconds() < cooldown_s:
+                    return device, name, None, "cooldown"
+            except ValueError:
+                pass
+        profile, err = device_profile(address)
+        if err:
+            return device, name, None, "offline"
+        return device, name, profile, "online"
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(_probe_device, devices))
+    for device, name, profile, status in results:
+        if status in ("skip", "cooldown"):
+            continue
+        address = device_address(device)
+        if status == "offline":
+            offline[address] = now.isoformat(timespec="seconds")
+            log(f"{name} 不在线，跳过")
+            continue
+        offline.pop(address, None)
+        profiles[address] = profile
+        device["model"] = profile["model"]
+        device["soc"] = profile.get("soc", "")
+        device["cores"] = profile.get("cores", "")
+        device["abi"] = profile["abi"]
+        device["android"] = profile["release"]
+        device["seen_at"] = now.isoformat(timespec="seconds")
+        log(f"{now.strftime('%H:%M')} {name} 在线，检测到 {profile['model']}")
+
     for source, item in need_install.items():
         app = item["app"]
         label = item["label"]
@@ -1296,28 +1375,6 @@ def once(force=False):
         for device in devices:
             address = device_address(device)
             name = device.get("name", address)
-            if address not in profiles:
-                last_fail = offline.get(address)
-                if last_fail:
-                    try:
-                        if (now - datetime.fromisoformat(last_fail)).total_seconds() < cooldown_s:
-                            continue
-                    except ValueError:
-                        pass
-                profile, err = device_profile(address)
-                if err:
-                    offline[address] = now.isoformat(timespec="seconds")
-                    log(f"{name} 不在线，跳过")
-                    continue
-                offline.pop(address, None)
-                profiles[address] = profile
-                device["model"] = profile["model"]
-                device["soc"] = profile.get("soc", "")
-                device["cores"] = profile.get("cores", "")
-                device["abi"] = profile["abi"]
-                device["android"] = profile["release"]
-                device["seen_at"] = now.isoformat(timespec="seconds")
-                log(f"{now.strftime('%H:%M')} {name} 在线，检测到 {profile['model']}")
             profile = profiles.get(address)
             if not profile:
                 continue
@@ -1448,7 +1505,12 @@ class Handler(BaseHTTPRequestHandler):
             }.get(asset.suffix.lower(), "application/octet-stream")
             self.send(200, asset.read_bytes(), content_type)
         elif self.path == "/api/config":
-            self.send(200, json.dumps(current_config(), ensure_ascii=False))
+            cfg = current_config()
+            notify = cfg.get("notify") or {}
+            for field in SECRET_FIELDS:
+                if notify.get(field):
+                    notify[field] = MASK
+            self.send(200, json.dumps(cfg, ensure_ascii=False))
         elif self.path == "/api/config.yaml":
             self.send(200, CONFIG.read_text(encoding="utf-8") if CONFIG.exists() else dump_yaml(DEFAULT), "application/yaml; charset=utf-8")
         elif self.path.startswith("/api/packages"):
@@ -1536,19 +1598,20 @@ class Handler(BaseHTTPRequestHandler):
             offline = state.get("offline") or {}
             now = datetime.now()
             cooldown_s = max(1, int(current_config().get("install_minutes") or 10)) * 60
-            for device in current_config().get("devices") or []:
+            devices = current_config().get("devices") or []
+
+            def _one(device):
                 address = device_address(device)
                 if not address.split(":")[0]:
-                    continue
+                    return None
                 row = {"name": device.get("name") or address, "ip": device.get("ip", ""), "address": address}
-                # 冷却期内不重试,直接显示离线,避免每次刷新白等 connect 20s
+                # 冷却期内不重试,直接显示离线,避免每次刷新白等 connect
                 last_fail = offline.get(address)
                 if last_fail:
                     try:
                         if (now - datetime.fromisoformat(last_fail)).total_seconds() < cooldown_s:
                             row.update({"online": False, "detail": "离线(冷却中，稍后重试)"})
-                            rows.append(row)
-                            continue
+                            return row
                     except ValueError:
                         pass
                 profile, err = device_profile(address)
@@ -1557,7 +1620,10 @@ class Handler(BaseHTTPRequestHandler):
                     row.update(device_stats(address))
                 else:
                     row.update({"online": False, "detail": err or "没开机或 5555 没开"})
-                rows.append(row)
+                return row
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                rows = [r for r in pool.map(_one, devices) if r is not None]
             # 注意: 不在 GET 里写 state.json。once() 循环会维护 offline 冷却,
             # GET 处理器写 .tmp 会与主循环并发竞争导致 FileNotFoundError。
             self.send(200, json.dumps(rows, ensure_ascii=False))
@@ -1611,21 +1677,32 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = current_config()
                 state = load_json(STATE, {"apps": {}, "offline": {}})
                 offline = state.get("offline") or {}
-                rows = []
-                for device in cfg.get("devices") or []:
+                now = datetime.now()
+                devices = cfg.get("devices") or []
+
+                def _one(device):
                     address = device_address(device)
                     if not address.split(":")[0]:
-                        continue
+                        return None
                     row = {"name": device.get("name") or address, "ip": device.get("ip", ""), "address": address}
                     profile, err = device_profile(address)
                     if profile:
-                        offline.pop(address, None)
                         row.update({"online": True, "model": profile["model"], "android": profile["release"], "abi": profile["abi"], "soc": profile.get("soc", ""), "cores": profile.get("cores", ""), "sdk": profile["sdk"]})
                         row.update(device_stats(address))
-                    else:
-                        offline[address] = datetime.now().isoformat(timespec="seconds")
-                        row.update({"online": False, "detail": err or "没开机或 5555 没开"})
-                    rows.append(row)
+                        return row, ""
+                    row.update({"online": False, "detail": err or "没开机或 5555 没开"})
+                    return row, address
+
+                rows = []
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    for row, failed in pool.map(_one, devices):
+                        if row is None:
+                            continue
+                        if failed:
+                            offline[failed] = now.isoformat(timespec="seconds")
+                        else:
+                            offline.pop(row["address"], None)
+                        rows.append(row)
                 state["offline"] = offline
                 with LOCK:
                     save_json(STATE, state)
@@ -1637,7 +1714,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/config":
                 incoming = self.read_json()
-                incoming.setdefault("notify", {}).setdefault("github_token", "")
+                before = current_config()
+                incoming_notify = incoming.setdefault("notify", {})
+                before_notify = before.get("notify") or {}
+                for field in SECRET_FIELDS:
+                    if incoming_notify.get(field) == MASK:
+                        incoming_notify[field] = before_notify.get(field) or ""
+                incoming_notify.setdefault("github_token", "")
                 kept_devices = []
                 for device in incoming.get("devices") or []:
                     ip = str(device.get("ip") or "").strip()
@@ -1649,7 +1732,6 @@ class Handler(BaseHTTPRequestHandler):
                 incoming["devices"] = kept_devices
                 incoming["pull_hours"] = max(1, int(incoming.get("pull_hours") or 24))
                 incoming["install_minutes"] = max(1, int(incoming.get("install_minutes") or 10))
-                before = current_config()
                 save_config(incoming)
                 for added in [d for d in incoming["devices"] if device_address(d) not in {device_address(x) for x in before.get("devices") or []}]:
                     log(f"添加设备 {added.get('name') or device_address(added)}")
@@ -1832,6 +1914,8 @@ def save_uploads(handler):
     from email.policy import default
     added = []
     length = int(handler.headers.get("Content-Length") or 0)
+    if length > MAX_UPLOAD_BYTES:
+        return [], "文件太大，单个安装包最多 1GB"
     content_type = handler.headers.get("Content-Type") or ""
     raw = handler.rfile.read(length)
     if "multipart/form-data" not in content_type:
